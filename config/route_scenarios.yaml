@@ -49,3 +49,26 @@ scenarios:
       (benefit ~ 0) — the honest small/zero-benefit case.
     start: {lat: -61.5, lon: -68.0}
     goal:  {lat: -63.0, lon: -61.0}
+
+  # (4) MARGINAL-ICE-ZONE crossing for a heavier hull. Chosen A PRIORI from the
+  #     INPUT t0 SIC field alone (no planner/eval output): along the direct leg
+  #     (-60.5,-55) -> (-63.5,-46) the NSIDC SIC ramps from open water up to a peak
+  #     of ~0.98 (~46% of the direct-line cells are >= 0.90). That peak sits ABOVE
+  #     the PC5 hard-avoid wall (0.90) but BELOW the icebreaker wall (0.99), so an
+  #     ice-class (~PC3) hull can force this pack whereas a PC5 is walled out / must
+  #     detour far around it. This is the "add, do not replace" feasible companion to
+  #     `dense_sea_ice`: it demonstrates ice-aware routing WORKING for the right hull.
+  #     NOTE (honest): the `dense_sea_ice` mid-Weddell leg itself is SIC ~0.93-1.0
+  #     (~70% of cells >= 0.99) — solid winter pack that is impassable even for this
+  #     icebreaker, so we do NOT re-run those endpoints under the icebreaker to
+  #     manufacture a "win"; forcing SIC~1.0 is a refusal, not decision support.
+  #     ILLUSTRATIVE, not a logged voyage (see report note).
+  - id: dense_sea_ice_icebreaker
+    description: >
+      Marginal-ice-zone crossing (SIC ramps to ~0.98 along the direct leg) for a
+      polar-icebreaker-class vessel (ASSUMPTION). Feasible for an ice-class hull
+      that forces heavier pack, where a PC5 is walled out by its 0.90 hard-avoid —
+      infeasibility for the PC5 is itself a decision-support output.
+    vessel_class: icebreaker
+    start: {lat: -60.5, lon: -55.0}
+    goal:  {lat: -63.5, lon: -46.0}

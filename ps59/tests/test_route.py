@@ -92,6 +92,29 @@ def test_speed_monotone_hardavoid_and_nan():
     assert v.navigable(float("nan"))              # unknown ice is not a hard wall
 
 
+def test_vessel_from_class_selects_profile_and_falls_back():
+    cfg = {
+        "vessel": {"class": "PC5", "v_open_water_kmh": 25.9, "v_min_kmh": 3.7,
+                   "sic_free": 0.15, "sic_slow": 0.80, "hard_avoid_sic": 0.90,
+                   "nan_speed_kmh": 3.7},
+        "vessel_classes": {
+            "pc5": {"class": "PC5", "v_open_water_kmh": 25.9, "v_min_kmh": 3.7,
+                    "sic_free": 0.15, "sic_slow": 0.80, "hard_avoid_sic": 0.90,
+                    "nan_speed_kmh": 3.7},
+            "icebreaker": {"class": "PC3", "v_open_water_kmh": 29.6, "v_min_kmh": 5.6,
+                           "sic_free": 0.30, "sic_slow": 0.95, "hard_avoid_sic": 0.99,
+                           "nan_speed_kmh": 5.6}},
+    }
+    ib = VesselSpeed.from_class(cfg, "icebreaker")
+    pc5 = VesselSpeed.from_class(cfg, "pc5")
+    # the icebreaker forces heavier pack: navigable where the PC5 is walled out
+    assert ib.navigable(0.95) and not pc5.navigable(0.95)
+    assert ib.hard_avoid_sic == pytest.approx(0.99)
+    # unknown / None class name falls back to the default `vessel` profile
+    assert VesselSpeed.from_class(cfg, None).vessel_class == "PC5"
+    assert VesselSpeed.from_class(cfg, "nonesuch").vessel_class == "PC5"
+
+
 # --------------------------- risk field (time) ----------------------------- #
 def test_risk_at_interpolates_between_leads():
     g = _grid(5, 5)

@@ -20,6 +20,32 @@ vessel:
   hard_avoid_sic: 0.90       # ASSUMPTION: SIC >= this is impassable for PC5
   nan_speed_kmh: 3.7         # NaN SIC = unknown ice -> treat cautiously (v_min)
 
+# ---- Named vessel classes (ASSUMPTION, same footing as `vessel` above) ------ #
+# A scenario may request a class by name via `vessel_class:` in
+# config/route_scenarios.yaml; absent that, `vessel` (PC5) is used. Every profile
+# here is an ENGINEERING ASSUMPTION, not a measured speed-in-ice curve. The point
+# of offering a second class is DECISION SUPPORT: a leg a PC5 must refuse (SIC past
+# its 0.90 hard-avoid wall) may be feasible for an ice-class hull that can force
+# heavier pack — and, conversely, solid SIC~1.0 winter pack is impassable even for
+# an icebreaker, which is itself a finding, not a failure.
+vessel_classes:
+  pc5:                          # identical to `vessel` above; named for explicit reference
+    class: "PC5 ice-strengthened research/supply vessel (ASSUMPTION)"
+    v_open_water_kmh: 25.9
+    v_min_kmh: 3.7
+    sic_free: 0.15
+    sic_slow: 0.80
+    hard_avoid_sic: 0.90
+    nan_speed_kmh: 3.7
+  icebreaker:                   # ~Polar Class 3 icebreaker (ASSUMPTION, not calibrated)
+    class: "Polar-icebreaker class ~PC3 (ASSUMPTION)"
+    v_open_water_kmh: 29.6     # ~16.0 kn in open water (more installed power)
+    v_min_kmh: 5.6             # ~3.0 kn continuous in heavy pack (can keep forcing)
+    sic_free: 0.30             # holds full speed through thicker marginal ice
+    sic_slow: 0.95             # only near-solid pack drops it to v_min
+    hard_avoid_sic: 0.99       # ASSUMPTION: forces pack up to ~solid; SIC>=0.99 refused
+    nan_speed_kmh: 5.6         # NaN SIC = unknown ice -> cautious (v_min)
+
 # ---- Risk-aware edge cost -------------------------------------------------- #
 # edge_cost = travel_time_h + lambda * risk * travel_time_h   (risk-weighted hours)
 # risk in [0,1] is the time-dependent total risk at the destination cell, read at

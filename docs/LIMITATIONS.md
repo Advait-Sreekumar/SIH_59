@@ -210,11 +210,32 @@ limitations with a much stronger evaluation, and adds its own honest limits:
   **strategic, corridor-scale decision support — not a navigation-certified track.**
   This is stated first in `reports/m5_route.md` and must accompany any route shown.
 - **The vessel speed model is an ASSUMPTION, not a measurement.** PS59 has no
-  measured speed-in-ice curve, so a single piecewise-linear speed(SIC) model for a
-  **PC5** vessel is assumed and labelled (full 25.9 km/h below SIC 0.15 → 3.7 km/h at
-  SIC 0.80; SIC ≥ 0.90 hard-avoid; NaN SIC → 3.7 km/h). Absolute travel times inherit
-  this assumption; a different hull class would shift them. The speed *shape*
-  (monotone-decreasing in SIC, hard wall, cautious NaN) is the robust part.
+  measured speed-in-ice curve, so piecewise-linear speed(SIC) models are assumed and
+  labelled. **Two named classes** are offered (each an ASSUMPTION): a **PC5** (full
+  25.9 km/h below SIC 0.15 → 3.7 km/h at SIC 0.80; SIC ≥ 0.90 hard-avoid; NaN →
+  3.7 km/h) and a **~PC3 icebreaker** (29.6 → 5.6 km/h at SIC 0.95; SIC ≥ 0.99
+  hard-avoid). Absolute travel times inherit these assumptions; a different hull
+  class would shift them. The speed *shape* (monotone-decreasing in SIC, hard wall,
+  cautious NaN) is the robust part. Offering the second class is decision support,
+  not a claim of measured icebreaker performance.
+- **The icebreaker scenario is a feasibility contrast, not an iceberg-avoidance
+  win.** `dense_sea_ice_icebreaker` was chosen a priori from the input SIC field (a
+  marginal-ice leg whose direct line peaks at SIC ≈ 0.98 — above the PC5 0.90 wall,
+  below the icebreaker 0.99 wall). It demonstrates that an ice-class hull is feasible
+  where the PC5 is walled out entirely, and cuts **sea-ice** risk (meanR 0.218 →
+  0.123); its Monte-Carlo iceberg-encounter reduction is **0** because no forecast
+  bergs lie on that leg, and the report says so. We deliberately did **not** re-run
+  the mid-Weddell `dense_sea_ice` endpoints (SIC ≈ 0.93–1.0, ~70% of cells ≥ 0.99)
+  under the icebreaker: solid winter pack is impassable even for it, and forcing that
+  would be a manufactured "win", not decision support.
+- **Headline benefit metrics are time-independent; risk-hours is secondary.** The
+  report and contract lead on MC P(≥1 encounter), expected encounters, and mean/max
+  per-cell risk crossed (with the added time and distance beside every benefit). The
+  planner's objective, **risk-exposure (risk-hours) = Σ(risk × travel-hours)**, and
+  its length-normalised form (risk-exp per 100 km), are kept only as caveated
+  secondary columns: risk-hr can fall because a route crosses lower-risk cells **or**
+  simply because it spends less time in transit (the shortest-distance baseline can
+  wallow for days in slow pack), so it is never the sole benefit claim.
 - **Time-dependent search uses a FIFO approximation.** The planner advances an ETA
   along the path and reads the risk/SIC map at the lead nearest that ETA, but the A\*
   ordering assumes the network is FIFO (arriving earlier at a node never yields a
@@ -248,7 +269,10 @@ limitations with a much stronger evaluation, and adds its own honest limits:
   drops MC encounter probability 0.26 → 0.00 (CI [0.222, 0.298], excludes 0) — a
   supported win. `clear_passage` shows a 30% relative risk-hr cut on negligible
   absolute risk but **zero** real encounter benefit (CI [0, 0]) — reported plainly.
-  In `iceberg_in_path` the recommended λ = 0 already cleared the 25% rule (ties the
-  fastest route), i.e. the risk term was not needed there; the Pareto sweep shows
-  λ > 0 buys more reduction. Flagged, not hidden.
+  `dense_sea_ice_icebreaker` is feasible only because of the hull class (PC5 walled
+  out) and cuts sea-ice risk but not encounter risk (see above). In `iceberg_in_path`
+  the recommended λ = 0 already cleared the 25% rule (ties the fastest route), i.e.
+  the risk term was not needed there; the Pareto sweep shows λ > 0 buys more
+  reduction. Flagged, not hidden. The four legs are **illustrative** operational
+  corridors in the Weddell/Atlantic sector, **not logged real voyages**.
 

@@ -236,10 +236,15 @@ linearly interpolates the M4 lead-indexed maps (0,1,2,3,5,7 d); beyond 7 d holds
 last map and flags `extrapolated`. NaN risk → `nan_risk` (elevated, never safe).
 
 **Speed model — stated ASSUMPTION** (`speed.py`, `config/route.yaml`): PS59 has no
-measured speed-in-ice curve, so a single piecewise-linear speed(SIC) model for a
-**PC5 ice-strengthened vessel** is *assumed and labelled*: full 25.9 km/h below SIC
-0.15, ramping to 3.7 km/h at SIC 0.80; **SIC ≥ 0.90 is a hard-avoid ice wall**;
-unknown (NaN) SIC → 3.7 km/h (cautious), never open water.
+measured speed-in-ice curve, so a single piecewise-linear speed(SIC) model is
+*assumed and labelled*. **Two named vessel classes** are provided (each an
+ASSUMPTION, selectable per scenario via `vessel_class:`): **PC5** (default —
+full 25.9 km/h below SIC 0.15 → 3.7 km/h at SIC 0.80; **SIC ≥ 0.90 hard-avoid**)
+and **~PC3 icebreaker** (29.6 km/h → 5.6 km/h at SIC 0.95; **SIC ≥ 0.99
+hard-avoid** — forces heavier pack). Unknown (NaN) SIC → v_min (cautious), never
+open water. Offering a second class is decision support, not a claim: a leg a PC5
+must refuse can be feasible for an ice-class hull, while solid SIC ≈ 1.0 winter
+pack is impassable even for the icebreaker.
 
 **Planners** (`planner.py`): time-dependent **A\*** with an admissible geodesic
 heuristic (FIFO time-dependence approximation, documented in LIMITATIONS). Three
@@ -259,29 +264,48 @@ if any waypoint is within 10 km at the lead matching the ship's ETA there.
 Encounter-probability reduction carries a bootstrap 95% CI (1000 resamples) — the
 **time-independent, non-circular safety metric**.
 
-### Scenario benefit (three scenarios fixed a priori, endpoints not tuned)
+### Scenario benefit (four scenarios fixed a priori, endpoints not tuned)
 
-| scenario | feasible | risk-hr ↓ | dist overhead | MC P(≥1 encounter) sh→rec | encounter-prob ↓ [95% CI] |
-| --- | --- | --- | --- | --- | --- |
-| `iceberg_in_path` | yes | +83% | +10% | 0.260 → 0.000 | **+0.260 [+0.222, +0.298]** |
-| `dense_sea_ice` | **no** (honest) | — | — | — | — |
-| `clear_passage` | yes | +30% | +0% | 0.000 → 0.000 | +0.000 [+0.000, +0.000] |
+Headline metrics are **time-independent** (they do not reward a route merely for
+spending less time in transit), shown *shortest → recommended* with the **added
+time and distance beside every benefit**. The dwell-time-weighted risk-hours
+objective is demoted to a secondary column with its confound caveat.
+
+| scenario | vessel | feasible | MC P(≥1 enc) sh→rec | Δenc-prob [95% CI] | meanR sh→rec | +time / +dist |
+| --- | --- | --- | --- | --- | --- | --- |
+| `iceberg_in_path` | PC5 | yes | 0.260 → 0.000 | **+0.260 [+0.222,+0.298]** | 0.162 → 0.070 | −45 h / +80 km (+10%) |
+| `dense_sea_ice` | PC5 | **no** | — | — | — | walled out (SIC ≥ 0.90) |
+| `clear_passage` | PC5 | yes | 0.000 → 0.000 | +0.000 [0,0] | 0.018 → 0.018 | +0 h / +0 km |
+| `dense_sea_ice_icebreaker` | ~PC3 | yes | 0.000 → 0.000 | +0.000 [0,0] | 0.218 → 0.123 | −17 h / +21 km (+3%) |
+
+Secondary (planner objective): risk-hr ↓ = `iceberg_in_path` +83%, `clear_passage`
++30%, `dense_sea_ice_icebreaker` +27%; risk-exp/100 km falls in all three. Risk-hr
+confounds "less time in transit" with "avoids hazard" and is **not** the headline.
 
 **What works:** `iceberg_in_path` is a **real, statistically-supported win** — the
-recommended detour drops the modelled berg-encounter probability from 0.26 to 0 on
-500 shared worlds, CI excludes 0. **Honest caveats reported plainly:**
-- `dense_sea_ice` is **genuinely infeasible** — the mid-Weddell July corridor sits
-  in SIC ≈ 0.97–1.0, above the PC5 hard-avoid wall. Reported as infeasible, not
-  forced.
+recommended detour drops modelled berg-encounter probability 0.26 → 0 on 500 shared
+worlds (CI excludes 0) while *also* arriving 45 h sooner (it skips slow pack).
+`dense_sea_ice_icebreaker` shows **vessel-class decision support**: on a marginal-ice
+leg (input SIC peaks ~0.98, chosen a priori) the **PC5 is walled out entirely** (no
+feasible route) while the ~PC3 icebreaker completes it, cutting mean per-cell risk
+0.218 → 0.123 — infeasibility for the PC5 is itself the output. **Honest caveats
+reported plainly:**
+- `dense_sea_ice` (PC5) is **genuinely infeasible** — the mid-Weddell July corridor
+  sits in SIC ≈ 0.93–1.0 (~70% of cells ≥ 0.99), impassable even for the icebreaker,
+  so we do **not** re-run those endpoints under the icebreaker to manufacture a win.
+- `dense_sea_ice_icebreaker`'s benefit is a **sea-ice-risk** reduction, **not** an
+  iceberg-encounter one (Δenc-prob = 0: no forecast bergs lie on that leg) — shown
+  plainly in the meanR vs Δenc columns.
 - `clear_passage` shows a **30% relative risk-hr cut on negligible absolute risk**
-  (0.33 → 0.23 risk-hr) but **zero real encounter benefit** (MC reduction 0.0
-  [0,0], identical meanR) — the honest small/zero-benefit case, included on purpose.
+  (0.33 → 0.23 risk-hr) but **zero real encounter benefit** (MC 0.0 [0,0]) — the
+  honest small/zero-benefit case, included on purpose.
 - The **risk-hr metric confounds** "less time in transit" with "avoids high-risk
-  cells" (it weights risk by dwell time); the report leans on the time-independent
-  MC encounter metric + meanR/maxR instead, and states this.
+  cells"; the report leads on the time-independent MC encounter metric + meanR/maxR.
 - `iceberg_in_path`'s recommended λ = 0 (ties the fastest route) — λ never had to
   engage the risk term to clear the 25% rule there; the Pareto table shows λ > 0
   buys further reduction. Flagged, not hidden.
+- The Weddell/Atlantic legs are **illustrative** operational corridors, not logged
+  real voyages (stated in the report).
 
 **Failure modes** (handled + unit-tested): start-on-land, destination-in-hazard,
 no-feasible-route (2-row land wall defeats knight jumps), and NaN cells treated as
@@ -292,7 +316,7 @@ these are strategic, corridor-scale decisions, not navigation-certified routes (
 LIMITATIONS). **Outputs:** GeoJSON in EPSG:4326 **and** EPSG:3031 (polar
 stereographic) per planner variant, `pareto_<id>.csv`, `run.json`,
 `route_recs.json` (validated `RouteRecommendation` contracts), `eval_worlds.json`.
-New tests (`ps59/tests/test_route.py`, **+19**) cover the graph, speed model,
-time-dependent risk, A\*-optimality, three planners, the Pareto rule, seeded MC
-determinism, data-generated explanation, and the contract. **Full suite: 110 passed**
-(91 prior + 19 route).
+New tests (`ps59/tests/test_route.py`, **+20**) cover the graph, speed model,
+**vessel-class selection/fallback**, time-dependent risk, A\*-optimality, three
+planners, the Pareto rule, seeded MC determinism, data-generated explanation, and
+the contract. **Full suite: 111 passed** (91 prior + 20 route).

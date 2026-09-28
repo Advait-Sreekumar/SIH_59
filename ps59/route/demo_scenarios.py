@@ -156,6 +156,7 @@ def _run_scenario(rf: RiskField, vessel: VesselSpeed, route_cfg: dict,
     s2 = graph.nearest_navigable(*s_cell)
     g2 = graph.nearest_navigable(*g_cell)
     rec = {"id": sc["id"], "description": " ".join(sc.get("description", "").split()),
+           "vessel_class": vessel.vessel_class,
            "start_latlon": start_ll, "goal_latlon": goal_ll,
            "start_snapped": s2 != s_cell, "goal_snapped": g2 != g_cell}
     if s2 is None or g2 is None:
@@ -179,20 +180,44 @@ def _run_scenario(rf: RiskField, vessel: VesselSpeed, route_cfg: dict,
           if shortest.distance_km > 0 else 0.0)
     rec["risk_reduction_pct"] = round(red, 2)
     rec["distance_overhead_pct"] = round(oh, 2)
+    # The COST of the benefit, in absolute terms, reported next to every benefit
+    # number: benefit without cost is not decision support.
+    rec["added_time_h"] = round(recommended.time_h - shortest.time_h, 2)
+    rec["added_distance_km"] = round(recommended.distance_km - shortest.distance_km, 1)
+
+    def _per100(rt):
+        # risk-hours normalised by path length -> risk-exposure per 100 km. Still
+        # dwell-time-weighted (see report caveat), but removes gross route length.
+        return round(100.0 * rt.risk_exposure / rt.distance_km, 4) if rt.distance_km > 0 else 0.0
+
     rec["shortest"] = {"distance_km": round(shortest.distance_km, 1),
                        "time_h": round(shortest.time_h, 1),
                        "risk_exposure": round(shortest.risk_exposure, 4),
+                       "risk_exposure_per_100km": _per100(shortest),
                        "mean_risk": round(shortest.mean_risk, 3),
                        "max_risk": round(shortest.max_risk, 3), "n_wp": len(shortest.cells)}
     rec["recommended"] = {"distance_km": round(recommended.distance_km, 1),
                           "time_h": round(recommended.time_h, 1),
                           "risk_exposure": round(recommended.risk_exposure, 4),
+                          "risk_exposure_per_100km": _per100(recommended),
                           "mean_risk": round(recommended.mean_risk, 3),
                           "max_risk": round(recommended.max_risk, 3),
                           "n_wp": len(recommended.cells),
                           "extrapolated": recommended.extrapolated}
     rec["fastest"] = {"distance_km": round(fastest.distance_km, 1),
                       "time_h": round(fastest.time_h, 1)} if fastest.feasible else None
+
+    # Decision-support CONTRAST: for a non-default (e.g. icebreaker) hull, would the
+    # baseline PC5 manage this same leg at all? Computed from data, not hand-entered —
+    # a PC5 that is walled out where an ice-class hull is feasible is itself an output.
+    default_v = VesselSpeed.from_cfg(route_cfg)
+    if vessel.vessel_class != default_v.vessel_class:
+        pc5_r = plan(graph, rf, default_v, s2, g2, "fastest", 0.0,
+                     float(route_cfg["cost"]["risk_cap"]))
+        rec["pc5_contrast"] = {
+            "pc5_class": default_v.vessel_class, "pc5_feasible": bool(pc5_r.feasible),
+            "pc5_note": pc5_r.note,
+            "pc5_distance_km": round(pc5_r.distance_km, 1) if pc5_r.feasible else None}
 
     # Monte-Carlo sampled-world encounter evaluation (shared worlds).
     ev_routes = {}
@@ -210,6 +235,10 @@ def _run_scenario(rf: RiskField, vessel: VesselSpeed, route_cfg: dict,
     rec["sensitivity"] = (_sensitivity(rf, vessel, graph, s2, g2, rec_lam, route_cfg, recommended)
                           if recommended.feasible else [])
     rec["feasible"] = shortest.feasible and recommended.feasible
+    if not rec["feasible"]:
+        bad = shortest if not shortest.feasible else recommended
+        rec["failure"] = (f"no feasible route for vessel '{vessel.vessel_class}' "
+                          f"({bad.note}) — SIC past the hard-avoid wall blocks the corridor")
     # Waypoint lists carried to the RouteRecommendation contract, then popped
     # in _to_contract so they never bloat run.json.
     rec["_shortest_wps"] = _waypoints(shortest) if shortest.feasible else []
@@ -294,15 +323,16 @@ def main():
     scen_cfg = _yaml("config/route_scenarios.yaml")
 
     rf = load_risk_field(risk_cfg, route_cfg)
-    vessel = VesselSpeed.from_cfg(route_cfg)
+    default_vessel = VesselSpeed.from_cfg(route_cfg)
     fb = json.load(open(RISK_ART / "forecast_bergs.json"))
     forecast_bergs = fb["bergs"]
     print(f"[m5] risk field: leads {rf.leads}, {len(forecast_bergs)} berg-lead forecasts; "
-          f"vessel: {vessel.vessel_class}", flush=True)
+          f"default vessel: {default_vessel.vessel_class}", flush=True)
 
     records, recs_contract = [], []
     for sc in scen_cfg["scenarios"]:
-        print(f"[m5] scenario '{sc['id']}' ...", flush=True)
+        vessel = VesselSpeed.from_class(route_cfg, sc.get("vessel_class"))
+        print(f"[m5] scenario '{sc['id']}' (vessel: {vessel.vessel_class}) ...", flush=True)
         rec = _run_scenario(rf, vessel, route_cfg, sc, forecast_bergs)
         records.append(rec)
         recs_contract.append(_to_contract(rf, sc, rec))
@@ -312,7 +342,7 @@ def main():
         print(f"[m5]   -> {st}", flush=True)
 
     failures = _failure_modes(route_cfg)
-    _write_run(risk_cfg, route_cfg, scen_cfg, rf, vessel, records, recs_contract, failures)
+    _write_run(risk_cfg, route_cfg, scen_cfg, rf, default_vessel, records, recs_contract, failures)
     print("[m5] regenerating reports/m5_route.md ...", flush=True)
     from ps59.route import report
     report.main()
@@ -348,7 +378,9 @@ def _to_contract(rf: RiskField, sc: dict, rec: dict) -> dict:
 def _write_run(risk_cfg, route_cfg, scen_cfg, rf, vessel, records, recs_contract, failures):
     run = {
         "origin_time": str(rf.t0.date()),
-        "vessel": route_cfg["vessel"], "cost": route_cfg["cost"],
+        "vessel": route_cfg["vessel"],
+        "vessel_classes": route_cfg.get("vessel_classes", {}),
+        "cost": route_cfg["cost"],
         "recommended_rule": route_cfg["recommended_rule"],
         "evaluation": route_cfg["evaluation"], "search": route_cfg["search"],
         "leads_days": rf.leads, "weights": rf.weights,

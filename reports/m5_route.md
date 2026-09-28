@@ -8,7 +8,11 @@ The planning grid is **0.25° ≈ 28 km** per cell. That is far too coarse to ce
 
 ## Vessel speed model (stated ASSUMPTION)
 
-- Vessel class: **PC5 ice-strengthened research/supply vessel (ASSUMPTION)**. PS59 has no measured speed-in-ice curve, so a single piecewise-linear speed(SIC) model is *assumed* and stated: full **25.9 km/h** below SIC 0.15, ramping linearly to **3.7 km/h** at SIC 0.8; SIC ≥ **0.9** is a hard-avoid ice wall. Unknown (NaN) SIC → 3.7 km/h (cautious), never treated as open water.
+- Default vessel class: **PC5 ice-strengthened research/supply vessel (ASSUMPTION)**. PS59 has no measured speed-in-ice curve, so a single piecewise-linear speed(SIC) model is *assumed* and stated: full **25.9 km/h** below SIC 0.15, ramping linearly to **3.7 km/h** at SIC 0.8; SIC ≥ **0.9** is a hard-avoid ice wall. Unknown (NaN) SIC → 3.7 km/h (cautious), never treated as open water.
+- **Vessel classes (each an ASSUMPTION, selectable per scenario via `vessel_class:`):**
+  - `pc5` — PC5 ice-strengthened research/supply vessel (ASSUMPTION): open **25.9 km/h**, min **3.7 km/h**, full speed ≤ SIC 0.15 → v_min at SIC 0.8, **hard-avoid SIC ≥ 0.9**.
+  - `icebreaker` — Polar-icebreaker class ~PC3 (ASSUMPTION): open **29.6 km/h**, min **5.6 km/h**, full speed ≤ SIC 0.3 → v_min at SIC 0.95, **hard-avoid SIC ≥ 0.99**.
+  Offering a second class is DECISION SUPPORT, not a claim: a leg a PC5 must refuse (SIC past its 0.90 wall) may be feasible for an ice-class hull that forces heavier pack — while solid SIC ≈ 1.0 winter pack is impassable even for the icebreaker, which is a finding, not a failure. Neither curve is calibrated to data.
 
 ## Cost, planners & the recommended-λ rule
 
@@ -18,19 +22,34 @@ The planning grid is **0.25° ≈ 28 km** per cell. That is far too coarse to ce
 
 ## Scenario benefit — the judge-facing metric
 
-Three scenarios were fixed **a priori** from input geometry (berg forecast positions + the t0 SIC field) *before* running any planner — including `clear_passage`, deliberately placed in open water to show a small/zero-benefit case honestly. Endpoints were **not** tuned to inflate benefit.
+Scenarios were fixed **a priori** from input geometry (berg forecast positions + the t0 SIC field) *before* running any planner — including `clear_passage`, deliberately placed in open water to show a small/zero-benefit case honestly, and `dense_sea_ice_icebreaker`, a marginal-ice leg chosen from the input SIC field alone for a heavier hull. Endpoints were **not** tuned to inflate benefit. Some legs are **illustrative** operational corridors, not logged real voyages (noted below).
 
 - `iceberg_in_path` — Northern Weddell Sea crossing whose direct line passes through the forecast iceberg cluster; encounter risk dominates, detour expected to reduce it.
 - `dense_sea_ice` — Mid-Weddell winter (July) crossing through dense seasonal sea ice; tests the SIC-driven speed model, the hard-avoid ice threshold, and feasibility.
 - `clear_passage` — Far-western Weddell crossing in confirmed-navigable, berg-free water; little modelled hazard, so the planner is expected to need little or no detour (benefit ~ 0) — the honest small/zero-benefit case.
+- `dense_sea_ice_icebreaker` — Marginal-ice-zone crossing (SIC ramps to ~0.98 along the direct leg) for a polar-icebreaker-class vessel (ASSUMPTION). Feasible for an ice-class hull that forces heavier pack, where a PC5 is walled out by its 0.90 hard-avoid — infeasibility for the PC5 is itself a decision-support output.
 
-| scenario | feasible | shortest dist / time / risk-hr / meanR / maxR | recommended dist / time / risk-hr / meanR / maxR | risk-hr ↓ | dist overhead | λ (rule) |
+### Headline: time-independent safety benefit and its cost
+
+| scenario | vessel | feasible | P(≥1 enc) sh→rec | Δ enc-prob [95% CI] | exp. enc sh→rec | meanR sh→rec | maxR sh→rec | +time (h) | +dist (km / %) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `iceberg_in_path` | PC5 ice-strengthened research/supply vessel (ASSUMPTION) | yes | 0.260 → 0.000 | +0.260 [+0.222, +0.298] | 0.26 → 0.00 | 0.162 → 0.070 | 0.332 → 0.246 | -45.4 | +80 / +10% |
+| `dense_sea_ice` | PC5 ice-strengthened research/supply vessel (ASSUMPTION) | **no** | — | — | — | — | — | — | no feasible route for vessel 'PC5 ice-strengthened research/supply vessel (ASSUMPTION)' (no feasible route (goal unreachable)) — SIC past the hard-avoid wall blocks the corridor |
+| `clear_passage` | PC5 ice-strengthened research/supply vessel (ASSUMPTION) | yes | 0.000 → 0.000 | +0.000 [+0.000, +0.000] | 0.00 → 0.00 | 0.018 → 0.018 | 0.139 → 0.149 | +0.0 | +0 / +0% |
+| `dense_sea_ice_icebreaker` | Polar-icebreaker class ~PC3 (ASSUMPTION) | yes | 0.000 → 0.000 | +0.000 [+0.000, +0.000] | 0.00 → 0.00 | 0.218 → 0.123 | 0.305 → 0.250 | -17.0 | +21 / +3% |
+
+The headline benefit is the **time-independent** safety signal — MC P(≥1 encounter), expected encounters, and mean/max per-cell risk crossed — shown as *shortest → recommended*, with the **added time and distance right beside it**. These do not reward a route merely for spending less time in transit. A positive Δ enc-prob whose 95% CI excludes 0 is a statistically supported win; where the CI includes 0 it is reported plainly.
+
+### Secondary: the planner's objective (dwell-time-weighted, caveated)
+
+| scenario | shortest dist / time | recommended dist / time | risk-hr sh→rec | risk-hr ↓ | risk-exp/100km sh→rec | λ (rule) |
 | --- | --- | --- | --- | --- | --- | --- |
-| `iceberg_in_path` | yes | 831 km / 84 h / 19.42 / 0.162 / 0.332 | 911 km / 39 h / 3.21 / 0.070 / 0.246 | +83% | +10% | 0 |
-| `dense_sea_ice` | **no** | — | — | — | — | infeasible |
-| `clear_passage` | yes | 443 km / 17 h / 0.33 / 0.018 / 0.139 | 443 km / 17 h / 0.23 / 0.018 / 0.149 | +30% | +0% | 0.5 |
+| `iceberg_in_path` | 831 km / 84 h | 911 km / 39 h | 19.42 → 3.21 | +83% | 2.337 → 0.352 | 0 |
+| `dense_sea_ice` | — | — | — | — | — | — |
+| `clear_passage` | 443 km / 17 h | 443 km / 17 h | 0.33 → 0.23 | +30% | 0.074 → 0.052 | 0.5 |
+| `dense_sea_ice_icebreaker` | 610 km / 80 h | 630 km / 63 h | 19.41 → 14.09 | +27% | 3.183 → 2.235 | 0 |
 
-`risk-hr` (the planner's objective) = Σ (total risk × travel-hours) along the route. It is **not** purely spatial: because it weights risk by dwell time, a route can cut risk-hours both by crossing lower-risk cells *and* by simply spending less time in transit (the shortest-distance baseline can wallow for days in slow pack ice). To separate those effects the table also shows time-independent **meanR** (average per-cell risk crossed) and **maxR** (peak cell risk), and the section below reports the fully time-independent **berg-encounter probability** on sampled worlds — the cleanest, non-circular safety metric. `risk-hr ↓` / `dist overhead` are vs the shortest-distance baseline on the same graph.
+`risk-hr` = Σ (total risk × travel-hours) is the planner's *objective*, not the headline benefit: because it weights risk by dwell time, it **confounds** crossing lower-risk cells with simply spending less time in transit (the shortest baseline can wallow for days in slow pack). `risk-exp/100km` normalises out gross route length but is still dwell-time-weighted. Both are kept for transparency; the clean safety claim rests on the headline MC metric above. `risk-hr ↓` / `+dist` are vs the shortest-distance baseline on the same graph.
 
 ## Uncertainty-aware evaluation (seeded Monte-Carlo iceberg worlds)
 
@@ -41,6 +60,7 @@ Each berg has a CV+ML forecast position and a calibrated isotropic σ per lead (
 | `iceberg_in_path` | 500 | 0.260 | 0.000 | +0.260 [+0.222, +0.298] | 0.26 → 0.00 |
 | `dense_sea_ice` | — | — | — | — | — |
 | `clear_passage` | 500 | 0.000 | 0.000 | +0.000 [+0.000, +0.000] | 0.00 → 0.00 |
+| `dense_sea_ice_icebreaker` | 500 | 0.000 | 0.000 | +0.000 [+0.000, +0.000] | 0.00 → 0.00 |
 
 A positive encounter-prob reduction whose CI excludes 0 is a statistically supported safety benefit; where the CI includes 0 (e.g. an already-clear passage) that is reported plainly rather than dressed up.
 
@@ -48,8 +68,11 @@ A positive encounter-prob reduction whose CI excludes 0 is a statistically suppo
 
 - `iceberg_in_path`: The recommended route detours around a cell near (-61.5, -52.0) that the shortest route would cross at about 1.5 d, where the modelled total risk is 0.33 and 'sea_ice' is the dominant hazard (contributing 0.25 at lead 1 d). Taking the detour cuts modelled risk exposure by 83% for 10% extra distance.
   - Under ±20% perturbation of each of the 3 layer weights (6 re-plans), the recommended route's distance moved at most **0.0%** and its risk exposure at most **12.5%**; 0 perturbation(s) made it infeasible.
-- `dense_sea_ice`: infeasible.
+- `dense_sea_ice`: no feasible route for vessel 'PC5 ice-strengthened research/supply vessel (ASSUMPTION)' (no feasible route (goal unreachable)) — SIC past the hard-avoid wall blocks the corridor.
 - `clear_passage`: The recommended route detours around a cell near (-63.2, -62.5) that the shortest route would cross at about 0.6 d, where the modelled total risk is 0.14 and 'static' is the dominant hazard (contributing 0.14 at lead 1 d). Taking the detour cuts modelled risk exposure by 30% for 0% extra distance.
+  - Under ±20% perturbation of each of the 3 layer weights (6 re-plans), the recommended route's distance moved at most **0.0%** and its risk exposure at most **20.0%**; 0 perturbation(s) made it infeasible.
+- `dense_sea_ice_icebreaker`: The recommended route detours around a cell near (-61.8, -52.5) that the shortest route would cross at about 0.4 d, where the modelled total risk is 0.30 and 'sea_ice' is the dominant hazard (contributing 0.25 at lead 0 d). Taking the detour cuts modelled risk exposure by 27% for 3% extra distance.
+  - _Vessel-class contrast: the baseline **PC5 ice-strengthened research/supply vessel (ASSUMPTION)** is **walled out** of this leg (no feasible route (goal unreachable)) — only the ice-class hull can force this pack. Infeasibility for the PC5 is itself the decision-support output._
   - Under ±20% perturbation of each of the 3 layer weights (6 re-plans), the recommended route's distance moved at most **0.0%** and its risk exposure at most **20.0%**; 0 perturbation(s) made it infeasible.
 
 ## Failure modes (also unit-tested)

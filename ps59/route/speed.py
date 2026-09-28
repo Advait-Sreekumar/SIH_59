@@ -26,8 +26,7 @@ class VesselSpeed:
     vessel_class: str = "unspecified"
 
     @classmethod
-    def from_cfg(cls, cfg: dict) -> "VesselSpeed":
-        v = cfg["vessel"]
+    def _from_profile(cls, v: dict) -> "VesselSpeed":
         return cls(
             v_open_kmh=float(v["v_open_water_kmh"]),
             v_min_kmh=float(v["v_min_kmh"]),
@@ -37,6 +36,21 @@ class VesselSpeed:
             nan_speed_kmh=float(v["nan_speed_kmh"]),
             vessel_class=str(v.get("class", "unspecified")),
         )
+
+    @classmethod
+    def from_cfg(cls, cfg: dict) -> "VesselSpeed":
+        """Default vessel (the `vessel` block) — the PC5 baseline."""
+        return cls._from_profile(cfg["vessel"])
+
+    @classmethod
+    def from_class(cls, cfg: dict, name: str | None) -> "VesselSpeed":
+        """Vessel by name from `vessel_classes`; falls back to the `vessel`
+        default when ``name`` is None/empty or absent from the map (the caller
+        is responsible for validating names it exposes to users)."""
+        classes = cfg.get("vessel_classes", {}) or {}
+        if name and name in classes:
+            return cls._from_profile(classes[name])
+        return cls._from_profile(cfg["vessel"])
 
     @property
     def v_max_kmh(self) -> float:

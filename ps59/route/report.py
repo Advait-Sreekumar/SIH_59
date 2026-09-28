@@ -16,24 +16,64 @@ def _pct(x) -> str:
     return "-" if x is None else f"{x:+.0f}%"
 
 
-def _benefit_table(scenarios: list) -> str:
-    head = ("| scenario | feasible | shortest dist / time / risk-hr / meanR / maxR | "
-            "recommended dist / time / risk-hr / meanR / maxR | risk-hr ↓ | dist overhead | λ (rule) |")
+def _headline_table(scenarios: list) -> str:
+    """Time-independent safety benefit + its cost. Leads with the clean, non-circular
+    metrics (MC encounter probability, expected encounters, mean/max cell risk) and
+    puts the ADDED time and distance next to every benefit — benefit without cost is
+    not decision support. The dwell-time-weighted risk-hours objective is demoted to
+    the secondary table below."""
+    head = ("| scenario | vessel | feasible | P(≥1 enc) sh→rec | Δ enc-prob [95% CI] | "
+            "exp. enc sh→rec | meanR sh→rec | maxR sh→rec | +time (h) | +dist (km / %) |")
+    sep = "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+    lines = [head, sep]
+    for s in scenarios:
+        vc = s.get("vessel_class", "—")
+        if not s.get("feasible"):
+            lines.append(f"| `{s['id']}` | {vc} | **no** | — | — | — | — | — | — | "
+                         f"{s.get('failure', 'infeasible')} |")
+            continue
+        sh, rc = s["shortest"], s["recommended"]
+        mc = s.get("mc_eval") or {}
+        pr = mc.get("per_route", {})
+        msh, mrc = pr.get("shortest", {}), pr.get("recommended", {})
+        p_sh = msh.get("p_at_least_one")
+        p_rc = mrc.get("p_at_least_one")
+        red = mrc.get("p_reduction_vs_shortest")
+        ci = mrc.get("p_reduction_ci")
+        p_cell = ("—" if p_sh is None or p_rc is None else f"{p_sh:.3f} → {p_rc:.3f}")
+        red_s = ("—" if red is None else
+                 (f"{red:+.3f} [{ci[0]:+.3f}, {ci[1]:+.3f}]" if ci else f"{red:+.3f}"))
+        enc = ("—" if not mrc else
+               f"{msh.get('expected_encounters', float('nan')):.2f} → "
+               f"{mrc.get('expected_encounters', float('nan')):.2f}")
+        lines.append(
+            f"| `{s['id']}` | {vc} | yes | {p_cell} | {red_s} | {enc} | "
+            f"{sh['mean_risk']:.3f} → {rc['mean_risk']:.3f} | "
+            f"{sh['max_risk']:.3f} → {rc['max_risk']:.3f} | "
+            f"{s.get('added_time_h', 0.0):+.1f} | "
+            f"{s.get('added_distance_km', 0.0):+.0f} / {_pct(s['distance_overhead_pct'])} |")
+    return "\n".join(lines)
+
+
+def _objective_table(scenarios: list) -> str:
+    """Secondary: the planner's dwell-time-weighted objective (risk-hours) and its
+    length-normalised form, with the confound caveat. Kept for transparency, NOT the
+    headline benefit metric."""
+    head = ("| scenario | shortest dist / time | recommended dist / time | "
+            "risk-hr sh→rec | risk-hr ↓ | risk-exp/100km sh→rec | λ (rule) |")
     sep = "| --- | --- | --- | --- | --- | --- | --- |"
     lines = [head, sep]
     for s in scenarios:
         if not s.get("feasible"):
-            lines.append(f"| `{s['id']}` | **no** | — | — | — | — | "
-                         f"{s.get('failure', 'infeasible')} |")
+            lines.append(f"| `{s['id']}` | — | — | — | — | — | — |")
             continue
         sh, rc = s["shortest"], s["recommended"]
         lines.append(
-            f"| `{s['id']}` | yes | "
-            f"{sh['distance_km']:.0f} km / {sh['time_h']:.0f} h / {sh['risk_exposure']:.2f} / "
-            f"{sh['mean_risk']:.3f} / {sh['max_risk']:.3f} | "
-            f"{rc['distance_km']:.0f} km / {rc['time_h']:.0f} h / {rc['risk_exposure']:.2f} / "
-            f"{rc['mean_risk']:.3f} / {rc['max_risk']:.3f} | "
-            f"{_pct(s['risk_reduction_pct'])} | {_pct(s['distance_overhead_pct'])} | "
+            f"| `{s['id']}` | {sh['distance_km']:.0f} km / {sh['time_h']:.0f} h | "
+            f"{rc['distance_km']:.0f} km / {rc['time_h']:.0f} h | "
+            f"{sh['risk_exposure']:.2f} → {rc['risk_exposure']:.2f} | "
+            f"{_pct(s['risk_reduction_pct'])} | "
+            f"{sh['risk_exposure_per_100km']:.3f} → {rc['risk_exposure_per_100km']:.3f} | "
             f"{s['recommended_lambda']:g} |")
     return "\n".join(lines)
 
@@ -118,12 +158,25 @@ def main():
               "not a navigation-certified track.** See LIMITATIONS.md.\n")
 
     md.append("## Vessel speed model (stated ASSUMPTION)\n")
-    md.append(f"- Vessel class: **{v.get('class', 'unspecified')}**. PS59 has no measured "
+    md.append(f"- Default vessel class: **{v.get('class', 'unspecified')}**. PS59 has no measured "
               f"speed-in-ice curve, so a single piecewise-linear speed(SIC) model is *assumed* and "
               f"stated: full **{v['v_open_water_kmh']:g} km/h** below SIC {v['sic_free']:g}, ramping "
               f"linearly to **{v['v_min_kmh']:g} km/h** at SIC {v['sic_slow']:g}; SIC ≥ "
               f"**{v['hard_avoid_sic']:g}** is a hard-avoid ice wall. Unknown (NaN) SIC → "
-              f"{v['nan_speed_kmh']:g} km/h (cautious), never treated as open water.\n")
+              f"{v['nan_speed_kmh']:g} km/h (cautious), never treated as open water.")
+    vcs = run.get("vessel_classes", {})
+    if vcs:
+        md.append("- **Vessel classes (each an ASSUMPTION, selectable per scenario via "
+                  "`vessel_class:`):**")
+        for key, p in vcs.items():
+            md.append(f"  - `{key}` — {p.get('class', key)}: open **{p['v_open_water_kmh']:g} km/h**, "
+                      f"min **{p['v_min_kmh']:g} km/h**, full speed ≤ SIC {p['sic_free']:g} → v_min "
+                      f"at SIC {p['sic_slow']:g}, **hard-avoid SIC ≥ {p['hard_avoid_sic']:g}**.")
+        md.append("  Offering a second class is DECISION SUPPORT, not a claim: a leg a PC5 must "
+                  "refuse (SIC past its 0.90 wall) may be feasible for an ice-class hull that forces "
+                  "heavier pack — while solid SIC ≈ 1.0 winter pack is impassable even for the "
+                  "icebreaker, which is a finding, not a failure. Neither curve is calibrated to data.")
+    md.append("")
 
     md.append("## Cost, planners & the recommended-λ rule\n")
     md.append(f"- Edge cost = travel-time + **λ · risk-exposure** (risk-hours). λ grid "
@@ -140,22 +193,31 @@ def main():
               f"overhead). Never chosen by hindsight.\n")
 
     md.append("## Scenario benefit — the judge-facing metric\n")
-    md.append("Three scenarios were fixed **a priori** from input geometry (berg forecast positions "
-              "+ the t0 SIC field) *before* running any planner — including `clear_passage`, "
-              "deliberately placed in open water to show a small/zero-benefit case honestly. "
-              "Endpoints were **not** tuned to inflate benefit.\n")
+    md.append("Scenarios were fixed **a priori** from input geometry (berg forecast positions + the "
+              "t0 SIC field) *before* running any planner — including `clear_passage`, deliberately "
+              "placed in open water to show a small/zero-benefit case honestly, and "
+              "`dense_sea_ice_icebreaker`, a marginal-ice leg chosen from the input SIC field alone "
+              "for a heavier hull. Endpoints were **not** tuned to inflate benefit. Some legs are "
+              "**illustrative** operational corridors, not logged real voyages (noted below).\n")
     for s in scenarios:
         md.append(f"- `{s['id']}` — {s['description']}")
     md.append("")
-    md.append(_benefit_table(scenarios) + "\n")
-    md.append("`risk-hr` (the planner's objective) = Σ (total risk × travel-hours) along the route. "
-              "It is **not** purely spatial: because it weights risk by dwell time, a route can cut "
-              "risk-hours both by crossing lower-risk cells *and* by simply spending less time in "
-              "transit (the shortest-distance baseline can wallow for days in slow pack ice). To "
-              "separate those effects the table also shows time-independent **meanR** (average "
-              "per-cell risk crossed) and **maxR** (peak cell risk), and the section below reports "
-              "the fully time-independent **berg-encounter probability** on sampled worlds — the "
-              "cleanest, non-circular safety metric. `risk-hr ↓` / `dist overhead` are vs the "
+    md.append("### Headline: time-independent safety benefit and its cost\n")
+    md.append(_headline_table(scenarios) + "\n")
+    md.append("The headline benefit is the **time-independent** safety signal — MC P(≥1 encounter), "
+              "expected encounters, and mean/max per-cell risk crossed — shown as *shortest → "
+              "recommended*, with the **added time and distance right beside it**. These do not "
+              "reward a route merely for spending less time in transit. A positive Δ enc-prob whose "
+              "95% CI excludes 0 is a statistically supported win; where the CI includes 0 it is "
+              "reported plainly.\n")
+    md.append("### Secondary: the planner's objective (dwell-time-weighted, caveated)\n")
+    md.append(_objective_table(scenarios) + "\n")
+    md.append("`risk-hr` = Σ (total risk × travel-hours) is the planner's *objective*, not the "
+              "headline benefit: because it weights risk by dwell time, it **confounds** crossing "
+              "lower-risk cells with simply spending less time in transit (the shortest baseline can "
+              "wallow for days in slow pack). `risk-exp/100km` normalises out gross route length but "
+              "is still dwell-time-weighted. Both are kept for transparency; the clean safety claim "
+              "rests on the headline MC metric above. `risk-hr ↓` / `+dist` are vs the "
               "shortest-distance baseline on the same graph.\n")
 
     md.append("## Uncertainty-aware evaluation (seeded Monte-Carlo iceberg worlds)\n")
@@ -176,6 +238,16 @@ def main():
             md.append(f"- `{s['id']}`: {s.get('failure', 'infeasible')}.")
             continue
         md.append(f"- `{s['id']}`: {s['explanation']}")
+        pc = s.get("pc5_contrast")
+        if pc is not None:
+            if pc.get("pc5_feasible"):
+                md.append(f"  - _Vessel-class contrast: the baseline **{pc['pc5_class']}** could also "
+                          f"make this leg ({pc['pc5_distance_km']:.0f} km)._")
+            else:
+                md.append(f"  - _Vessel-class contrast: the baseline **{pc['pc5_class']}** is **walled "
+                          f"out** of this leg ({pc.get('pc5_note', 'no feasible route')}) — only the "
+                          f"ice-class hull can force this pack. Infeasibility for the PC5 is itself the "
+                          f"decision-support output._")
         md.append(_sensitivity_md(s))
     md.append("")
 
