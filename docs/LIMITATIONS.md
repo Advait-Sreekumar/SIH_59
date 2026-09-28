@@ -31,14 +31,23 @@ rewards honesty over slideware.
    bed elevation > 0 (decimated read). `ice_shelf_mask` is currently all-zero and
    will be refined from `bm3_masks.tif` classification later.
 
-6. **QC removes ~69% of raw fixes, mostly grounded bergs.** Of 111 bergs / 67,576
-   fixes (2020–2023), QC keeps **56 bergs / 117 segments / 20,675 fixes**. The
-   dominant loss is **55 grounded/stationary bergs (46,871 fixes)** flagged by a
-   median-daily-speed < 2 km/day rule; also 30 unphysical-jump fixes, 40 gap
-   splits, 133 breakup splits. Grounded bergs are excluded because free-drift
-   physics does not apply to them and they make persistence look artificially
-   strong. Caveat: a whole-track median speed can drop a berg that was grounded
-   early then drifted; this is a deliberately conservative rule, documented here.
+6. **Grounded/stationary handling is now causal and per-sample (M3 revision).**
+   Cleaning keeps **111 bergs / 284 segments / 67,546 fixes** of the raw 111 bergs /
+   67,576 fixes (2020–2023) — only dedup, unphysical-jump (30 fixes) and
+   gap/breakup segmentation (40 gap, 133 breakup splits); **no whole-track speed
+   drop**. A prediction **(berg, t0, lead)** is then included only if the berg was
+   drifting in the **trailing window ending at t0** (mean drift speed ≥ 1.0 km/day
+   over 5 days), using **only fixes at or before t0** — never the future. This
+   yields **331,499 samples built → 140,235 kept**, and just **1** berg is
+   effectively grounded across its whole track (reported separately, not fed to the
+   free-drift models). The M2-era whole-track median-speed rule is retired: it used
+   the *full* track (including motion after t0) to decide inclusion, which both
+   peeked at the future and dropped ~69% of fixes / 55 bergs. The default threshold
+   and window are chosen on the train split; `reports/m2_baselines.md` carries a
+   sensitivity sweep over {0.5, 1.0, 2.0} km/day × {3, 5, 7} d showing the headline
+   physics-vs-CV finding is not an artefact of the filter. Whether a currently
+   grounded berg will *stay* grounded or *when* it releases is out of scope for a
+   free-drift model — see `FUTURE_WORK.md`.
 
 7. **Physics forcing grid caps at ~40°S–80°S.** The drift `ForcingField` uses the
    GLORYS native grid subset (lat ≤ −40°), which covers northern-drifting bergs,
@@ -49,10 +58,10 @@ rewards honesty over slideware.
 ## Modelling limitations & M2 results
 
 - **Constant-velocity is the best model at every lead** (combined/headline split:
-  1.9 km median @1d rising to 19.2 km @7d). It uses the berg's own recent motion,
+  2.3 km median @1d rising to 20.9 km @7d). It uses the berg's own recent motion,
   which implicitly encodes the true day's currents *and* wind.
 - **The climatology-forced drift model does NOT beat constant-velocity** at any
-  lead (headline skill −36% to −115%, 95% CIs almost entirely negative). It does
+  lead (headline skill −11% to −66%, 95% CIs almost entirely negative). It does
   edge out persistence and the per-cell climatological-drift baseline, i.e. it is
   the best *no-berg-history* predictor, but that is a low bar. **This is expected
   and reported plainly**, for two structural reasons:

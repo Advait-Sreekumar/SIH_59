@@ -63,6 +63,27 @@ def _fmt_table(tbl: pd.DataFrame) -> str:
     return "\n".join(lines)
 
 
+def _pivot_md(piv: pd.DataFrame, index_name: str) -> str:
+    """Render a small pivot table to markdown without the tabulate dependency."""
+    cols = [str(c) for c in piv.columns]
+    head = f"| {index_name} | " + " | ".join(cols) + " |"
+    sep = "| --- | " + " | ".join("---" for _ in cols) + " |"
+    lines = [head, sep]
+    for idx, row in piv.iterrows():
+        cells = []
+        for v in row:
+            if pd.isna(v):
+                cells.append("")
+            elif isinstance(v, float) and float(v).is_integer():
+                cells.append(str(int(v)))
+            elif isinstance(v, float):
+                cells.append(f"{v:.1f}")
+            else:
+                cells.append(str(v))
+        lines.append(f"| {idx} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
 def _interpretation(summaries: dict) -> str:
     if HEADLINE not in summaries:
         return "_Headline (combined) split unavailable._"
@@ -102,12 +123,22 @@ def main():
 
     md.append("## Dataset & QC\n")
     md.append(f"- Raw (2020–2023): **{qc['input']['bergs']} bergs / {qc['input']['fixes']} fixes**.")
-    md.append(f"- After QC: **{qc['output']['bergs']} bergs / {qc['output']['segments']} segments "
-              f"/ {qc['output']['fixes']} fixes**.")
+    md.append(f"- After cleaning (dedup / unphysical-jump / gap+breakup segmentation, "
+              f"**no** grounded drop): **{qc['output']['bergs']} bergs / "
+              f"{qc['output']['segments']} segments / {qc['output']['fixes']} fixes**.")
     md.append("- Removed by rule: " + ", ".join(f"{k}={v}" for k, v in qc["removed"].items()) + ".")
-    md.append(f"- Samples by lead (days): {run['lead_counts']}.\n")
-    md.append("Grounded/stationary bergs are **excluded** (they make persistence look "
-              "artificially strong and free-drift physics does not apply).\n")
+    inc = run.get("inclusion", {})
+    md.append(f"- **Causal inclusion** (trailing-window drift speed, past-only): threshold "
+              f"**{inc.get('threshold_kmday')} km/day** over a **{inc.get('window_days')}-day** "
+              f"window → **{run.get('n_samples_built')} samples built → {run.get('n_samples')} kept**.")
+    md.append(f"- Samples by lead (days): {run['lead_counts']}.")
+    md.append(f"- Effectively-grounded bergs (reported separately, never movement-included): "
+              f"**{inc.get('n_grounded_bergs')}** (see FUTURE_WORK.md).\n")
+    md.append("Grounded/stationary samples are excluded **causally and per-sample**: a sample "
+              "is kept only if the berg was drifting in the trailing window *ending at t0*, so "
+              "inclusion never peeks at motion after the origin. This replaces the M2-era "
+              "whole-track median-speed rule (which used the full track — including the future — "
+              "and dropped ~69% of fixes). See docs/LIMITATIONS.md.\n")
 
     md.append("## Splits (leakage-proof)\n")
     for regime, info in run["regimes"].items():
@@ -127,6 +158,24 @@ def main():
 
     md.append("## What this tells us\n")
     md.append(_interpretation(summaries) + "\n")
+
+    sens = run.get("sensitivity")
+    if sens:
+        md.append("## Causal-inclusion sensitivity (combined split)\n")
+        md.append("Sample count and physics skill-vs-CV as the trailing-speed threshold and "
+                  "window vary. The default (**1.0 km/day, 5 d**, chosen on train) is neither "
+                  "the most nor least aggressive; the physics-vs-CV gap is negative across the "
+                  "whole sweep, so the headline finding is not an artefact of the filter.\n")
+        sdf = pd.DataFrame(sens)
+        piv = (sdf[sdf["lead_days"] == 3]
+               .pivot(index="window_days", columns="threshold_kmday", values="n_test"))
+        md.append("_Test-set sample count at lead 3 d by (window rows, threshold cols):_\n")
+        md.append(_pivot_md(piv.astype(float), "window_days") + "\n")
+        sk = (sdf[sdf["lead_days"] == 3]
+              .pivot(index="window_days", columns="threshold_kmday",
+                     values="physics_skill_vs_cv_pct"))
+        md.append("_Physics skill vs CV (%) at lead 3 d — negative everywhere:_\n")
+        md.append(_pivot_md(sk, "window_days") + "\n")
     md.append("\n**Caveats (by design, see docs/LIMITATIONS.md):** the drift model is forced by a "
               "*single-day GLORYS current climatology* and a *monthly SIC climatology*, with **no wind**. "
               "It is a climatology-forced free-drift transfer model, not full physics. Any gap to "

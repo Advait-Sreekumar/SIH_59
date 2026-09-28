@@ -19,8 +19,12 @@ for data/artifacts/caches, stale `d:/SIH/` README paths fixed, `make test` green
 from a clean checkout (fixtures regenerated offline by `conftest.py`).
 
 **Track QC & dataset** (`ps59/physics/qc.py`, `dataset.py`): dedup, unphysical-jump
-removal, gap/breakup segmentation, grounded-berg exclusion — all counted. Raw
-**111 bergs / 67,576 fixes → 56 bergs / 117 segments / 20,675 fixes** (see
+removal, gap/breakup segmentation — all counted. Raw **111 bergs / 67,576 fixes →
+111 bergs / 284 segments / 67,546 fixes**. Grounded/stationary bergs are no longer
+dropped by a whole-track rule; instead each **(berg, t0, lead) sample** is kept only
+if the berg was drifting in the **trailing window ending at t0** (past-only, causal):
+threshold **1.0 km/day / 5 d** → **331,499 samples built → 140,235 kept**, with only
+**1** effectively-grounded berg reported separately (see `FUTURE_WORK.md` and
 LIMITATIONS item 6). Samples are (berg, t0, lead) with leads **1/2/3/5/7 days**,
 geodesic (WGS84) distances throughout.
 
@@ -42,17 +46,17 @@ paired skill-vs-CV CIs.
 
 | lead | persistence | clim-drift | **constant-velocity** | physics | physics skill vs CV |
 | --- | --- | --- | --- | --- | --- |
-| 1 d | 4.3 km | 4.5 km | **1.9 km** | 4.1 km | −115% (CI −131,−70) |
-| 2 d | 8.4 km | 8.7 km | **4.4 km** | 7.9 km | −79% (CI −92,−47) |
-| 3 d | 12.3 km | 12.8 km | **6.9 km** | 11.6 km | −66% (CI −80,−27) |
-| 5 d | 20.5 km | 20.6 km | **12.7 km** | 19.1 km | −49% (CI −68,−11) |
-| 7 d | 29.1 km | 28.5 km | **19.2 km** | 26.5 km | −36% (CI −60,+1) |
+| 1 d | 4.1 km | 4.2 km | **2.3 km** | 3.8 km | −66% (CI −91,−40) |
+| 2 d | 7.9 km | 8.0 km | **4.9 km** | 7.3 km | −50% (CI −68,−29) |
+| 3 d | 11.5 km | 11.7 km | **7.6 km** | 10.8 km | −40% (CI −56,−20) |
+| 5 d | 18.7 km | 18.6 km | **13.9 km** | 17.6 km | −24% (CI −45,−3) |
+| 7 d | 25.5 km | 25.3 km | **20.9 km** | 23.6 km | −11% (CI −31,+8) |
 
 **What works:** constant-velocity is the strong model at every lead; physics
 beats persistence and climatological drift (best *no-history* predictor).
 **What doesn't:** physics does **not** beat constant-velocity — expected, because
 it has no wind and uses static-climatology currents. Full tables + plot +
-interpretation in `reports/m2_baselines.md`.
+interpretation + causal-inclusion sensitivity sweep in `reports/m2_baselines.md`.
 
 **M3 groundwork (built, not trained):** tested feature builder
 (`ps59/features/ml_features.py`) — recent velocity/heading, size, SIC-at-berg,

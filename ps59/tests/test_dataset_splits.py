@@ -43,3 +43,51 @@ def test_time_split_respects_boundary():
     train, test = dataset.split(samples, "time")
     assert train["target_year"].max() <= 2021
     assert test["origin_year"].min() >= 2022
+
+
+def _moving_and_grounded():
+    rows = []
+    t0 = pd.Timestamp("2020-01-01", tz="UTC")
+    for d in range(8):  # drifter ~14 km/day east
+        rows.append({"iceberg_id": "drift", "segment_id": "drift#0",
+                     "timestamp": t0 + pd.Timedelta(days=d),
+                     "latitude": -65.0, "longitude": 0.0 + 0.3 * d, "size": 100.0})
+    for d in range(8):  # grounded ~0.06 km/day
+        rows.append({"iceberg_id": "ground", "segment_id": "ground#0",
+                     "timestamp": t0 + pd.Timedelta(days=d),
+                     "latitude": -70.0 + 0.0005 * d, "longitude": 0.0, "size": 100.0})
+    return dataset.build_samples(pd.DataFrame(rows))
+
+
+def test_apply_inclusion_drops_grounded_keeps_drifter():
+    samples, segments = _moving_and_grounded()
+    kept = dataset.apply_inclusion(samples, segments, threshold_kmday=1.0, window_days=5)
+    assert set(kept["iceberg_id"]) == {"drift"}
+    assert (kept["trailing_speed_kmday"] >= 1.0).all()
+    assert "ground" in dataset.grounded_bergs(samples, segments, window_days=5, min_kmday=0.5)
+
+
+def test_first_fix_has_no_trailing_history():
+    samples, segments = _moving_and_grounded()
+    first = samples[(samples["segment_id"] == "drift#0") & (samples["origin_pos"] == 0)].iloc[[0]]
+    assert np.isnan(dataset.trailing_speed(first, segments, window_days=5)[0])
+
+
+def test_inclusion_rule_uses_only_past_data():
+    """The causal contract: changing any fix AT OR AFTER the origin must not
+    change a sample's trailing speed; changing a PAST fix must."""
+    import copy
+    samples, segments = _moving_and_grounded()
+    row = samples[(samples["segment_id"] == "drift#0") & (samples["origin_pos"] == 4)].iloc[[0]]
+    base = dataset.trailing_speed(row, segments, window_days=5)[0]
+    assert not np.isnan(base)
+
+    future = copy.deepcopy(segments)         # teleport every fix after the origin
+    future["drift#0"]["lat"][5:] = -20.0
+    future["drift#0"]["lon"][5:] = 170.0
+    assert np.isclose(base, dataset.trailing_speed(row, future, window_days=5)[0])
+
+    past = copy.deepcopy(segments)           # flatten the trailing window
+    past["drift#0"]["lat"][:4] = -65.0
+    past["drift#0"]["lon"][:4] = 0.0
+    assert not np.isclose(base, dataset.trailing_speed(row, past, window_days=5)[0])

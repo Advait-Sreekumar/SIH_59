@@ -10,7 +10,9 @@ def _fix(berg, day, lat, lon, size=100.0):
             "latitude": lat, "longitude": lon, "size": size}
 
 
-def test_grounded_excluded_and_counted():
+def test_grounded_bergs_retained_by_cleaning():
+    """clean_tracks is pure cleaning now: a barely-moving berg is NOT dropped
+    (grounded handling is causal + per-sample in dataset.apply_inclusion)."""
     rows = []
     # grounded berg: barely moves
     for d in range(6):
@@ -19,9 +21,8 @@ def test_grounded_excluded_and_counted():
     for d in range(6):
         rows.append(_fix("drift", d, -65.0, 0.0 + 0.4 * d))
     clean, rep = clean_tracks(pd.DataFrame(rows), QCConfig())
-    assert "ground" in rep["grounded_berg_ids"]
-    assert "ground" not in set(clean["iceberg_id"])
-    assert rep["removed"]["grounded_bergs"] == 1
+    assert "ground" in set(clean["iceberg_id"])          # retained, not discarded
+    assert "grounded_bergs" not in rep["removed"]          # rule removed from QC
 
 
 def test_duplicate_and_jump_and_gap_and_breakup():

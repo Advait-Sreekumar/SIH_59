@@ -2,9 +2,15 @@
 
 Every rule is explicit and *counted* — the QC report says how many bergs and
 fixes each rule removes, so the dataset shrinkage is auditable rather than
-hand-wavy. Grounded/stationary bergs are excluded from modelling on purpose:
-they make persistence look artificially strong and free-drift physics does not
-apply to them, so keeping them would inflate every baseline.
+hand-wavy. QC here is pure *cleaning*: deduplication, unphysical-jump removal
+and segmentation at gaps / break-ups. It does **not** drop grounded bergs.
+
+Grounded/stationary handling moved (M3): the old whole-track median-speed rule
+looked at a berg's *entire* track — including fixes after t0 — to decide whether
+to keep it, which both threw away ~69% of fixes and used the future to select
+samples. It is replaced by a *causal, per-sample* trailing-window inclusion rule
+in ``ps59.physics.dataset`` (``apply_inclusion``) that only ever reads motion at
+or before t0. See docs/LIMITATIONS.md and FUTURE_WORK.md.
 
 Output: a cleaned frame with a ``segment_id`` (a berg's track is split at large
 time gaps and at break-up events, so no sample ever spans a discontinuity), plus
@@ -26,18 +32,6 @@ class QCConfig:
     max_speed_kmday: float = 100.0   # drift faster than this is unphysical for a daily fix
     gap_max_days: float = 3.0        # split a track when consecutive fixes are >3 days apart
     breakup_size_drop: float = 0.5   # >50% size drop between fixes = break-up -> split
-    grounded_median_kmday: float = 2.0  # a berg whose median daily drift is below this is grounded
-    grounded_min_fixes: int = 3
-
-
-def _median_daily_speed(g: pd.DataFrame) -> float:
-    if len(g) < 2:
-        return np.nan
-    d = geodesic_km(g["latitude"].values[:-1], g["longitude"].values[:-1],
-                    g["latitude"].values[1:], g["longitude"].values[1:])
-    dt = np.diff(g["timestamp"].values).astype("timedelta64[s]").astype(float) / 86400.0
-    dt[dt == 0] = np.nan
-    return float(np.nanmedian(d / dt))
 
 
 def clean_tracks(df: pd.DataFrame, config: QCConfig | None = None
@@ -101,17 +95,11 @@ def clean_tracks(df: pd.DataFrame, config: QCConfig | None = None
     rep["removed"]["gap_splits"] = int(n_gap_splits)
     rep["removed"]["breakup_splits"] = int(n_breakups)
 
-    # 4) Grounded/stationary bergs -> flagged and excluded from modelling.
-    grounded = []
-    for berg, g in df.groupby("iceberg_id", sort=False):
-        if len(g) >= cfg.grounded_min_fixes and _median_daily_speed(g) < cfg.grounded_median_kmday:
-            grounded.append(berg)
-    mask_grounded = df["iceberg_id"].isin(grounded)
-    rep["removed"]["grounded_bergs"] = int(len(grounded))
-    rep["removed"]["grounded_fixes"] = int(mask_grounded.sum())
-    rep["grounded_berg_ids"] = grounded
-    df = df[~mask_grounded].copy()
-
+    # NOTE (M3): grounded/stationary bergs are NOT dropped here. Inclusion is
+    # decided per-sample and causally by ps59.physics.dataset.apply_inclusion,
+    # which reads only trailing motion at/before t0. clean_tracks stays pure
+    # cleaning + segmentation so the same clean frame feeds every inclusion rule
+    # in the sensitivity sweep.
     rep["output"] = {"bergs": int(df["iceberg_id"].nunique()),
                      "segments": int(df["segment_id"].nunique()),
                      "fixes": int(len(df))}
