@@ -1,6 +1,6 @@
 # PS59 — Known Limitations (living document)
 
-Updated as of **M3** (ML residual on constant-velocity + conformal uncertainty).
+Updated as of **M4** (explainable navigation risk map).
 We state limits plainly so results are never oversold — the judge rewards honesty
 over slideware.
 
@@ -99,6 +99,10 @@ over slideware.
 - M3: `make ml` regenerates `artifacts/m3/` + `reports/m3_ml_residual.md` (both
   calibration curves + both coverage tables) from cache; `make test` covers the
   residual model, split- and cross-conformal coverage, and the forecast mapping.
+- M4: `make risk` regenerates `artifacts/risk/` (risk_maps.npz, hindcast.csv,
+  explain_examples.json, run.json, plot) + `reports/m4_risk.md` from the cached
+  State and raw tracks; `make test` covers the risk layers, seeded determinism,
+  combination, `explain()` traceability and the `RiskMap` contract.
 
 ## M3 modelling limitations & results
 
@@ -125,4 +129,38 @@ over slideware.
   displacement. The ablation confirms own-velocity, physics-displacement and season
   carry the skill; SIC and size add ~nothing at these leads — consistent with SIT
   being absent and currents being a single-day climatology (items 1–3).
+
+## M4 risk-map limitations & results
+
+- **The hindcast re-scores the forecast, not unseen-berg prediction.** The map is
+  built from the held-out bergs' own out-of-sample forecasts, then scored at *those
+  bergs'* true positions. The pooled matched-AUC = **0.911** (95% berg-bootstrap CI
+  [0.847, 0.986]) therefore measures the **forecast + calibrated-uncertainty
+  rasterization jointly** — it shows the map puts truth cells above latitude-matched
+  ocean controls, but it is **not** a claim that the map predicts *unseen* bergs'
+  locations from scratch. A true from-climatology berg-density predictor is
+  `FUTURE_WORK.md`. Reported this way, not as a standalone predictive win.
+- **Very small, single-origin evaluation.** Only **one** cached State week exists
+  (2020-07-01…07), so the map has a single origin t0 = 2020-07-01 and the hindcast
+  rests on **6 held-out bergs** (5 on-grid, 55 scored points; 15 truth points lay
+  north of the −60° grid edge and were excluded and counted). Exact-t0 had <5 bergs
+  so the eval window was widened to **t0 ± 1 day**, stated in the report. CIs are
+  wide/at the ceiling accordingly (lead-3 AUC = 1.0). Not a large-sample validation.
+- **Hold-out is berg-disjoint but not later-year.** The only State week is in a
+  **train year** (2020-07), so unlike the M3 combined split this cannot also test a
+  later-year temporal shift. The bergs are still model-disjoint (never trained on).
+- **Lead 7 SIC is clamped.** The State has 7 daily steps (days 0–6); lead 7 reuses
+  the last available SIC day (day 6) and is **flagged as clamped** with reduced
+  confidence via `clamp_penalty`. Leads 0/1/2/3/5 fall inside the window.
+- **The encounter layer is climatology-forced.** Its CV+ML forecast uses the
+  single-day current climatology as a physics feature (items 1–2), so the encounter
+  confidence carries a `climatology_penalty` (0.60) — the map never presents
+  climatology-driven risk as real-time forcing.
+- **SIT still unavailable** (item 3): the sea-ice layer uses SIC only; the SIT slot
+  is present but unused and the report says so. **Currents/SST remain single-day
+  climatology** (item 2) and **wind is still absent** (item 1) — all inherited by
+  the encounter layer through the forecast.
+- **Lead 0 is the operational known-position map**, not hindcast-scored: at lead 0
+  the "forecast" is the berg's own current fix, so scoring risk at truth would be
+  circular. It is provided for display only.
 

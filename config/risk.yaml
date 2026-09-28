@@ -1,0 +1,55 @@
+# PS59 M4 — Risk-map configuration.
+#
+# Every number a cell's risk depends on lives here: nothing is hard-coded in a
+# fusion black box. `combination: weighted_sum` means total_risk(cell) is the
+# clipped weighted sum of the three hazard layers below, and RiskMap.explain()
+# returns exactly those weighted contributions. Change a weight here and the map,
+# the dominant-layer field and the report all move with it.
+
+# Lead times (days) the time-indexed map is produced for. 0 = the map's origin
+# time (berg positions known exactly). 7 falls one day past the cached 7-day
+# State window, so the sea-ice layer at lead 7 is clamped to the last SIC day and
+# flagged with reduced confidence (see confidence.clamp_penalty).
+leads_days: [0, 1, 2, 3, 5, 7]
+
+# Encounter hazard: a grid cell is "encountered" by a berg when the berg comes
+# within this navigational keep-clear radius of the cell centre.
+safety_radius_km: 10.0
+
+monte_carlo:
+  n_samples: 400      # draws per berg per lead from the calibrated forecast blob
+  seed: 59            # global PS59 seed; per-(berg,lead) streams derived from it
+
+layers:
+  # (1) Iceberg-encounter probability from Monte-Carlo sampling of the calibrated
+  #     CV+ML forecast uncertainty (cross-conformal isotropic sigma per lead).
+  iceberg_encounter:
+    weight: 0.60
+    base_confidence: 0.70   # forecast uses climatology-forced physics as a feature
+  # (2) Sea-ice hazard: an explicit, documented piecewise-linear function of SIC.
+  #     0 below sic_low (open water), ramps to 1 at/above sic_high (heavy pack).
+  #     SIT is unavailable (all-NaN in the State, LIMITATIONS item 3) so it is NOT
+  #     used; the layer is SIC-only and says so in its provenance.
+  sea_ice:
+    weight: 0.25
+    sic_low: 0.15
+    sic_high: 0.80
+    base_confidence: 0.90   # real daily NSIDC SIC over the State window
+  # (3) Static hazards: land / ice-shelf (impassable) and shallow-water grounding.
+  #     bathymetry is elevation in metres (negative = water depth). Depth shallower
+  #     than shallow_water_m ramps to full grounding hazard; deeper than
+  #     deep_water_m is zero. Land (mask=1 or elevation >= 0) is risk 1.
+  static:
+    weight: 0.15
+    shallow_water_m: 200.0
+    deep_water_m: 1000.0
+    base_confidence: 0.95   # BEDMAP3 bathymetry + land mask
+
+combination: weighted_sum   # total = clip(sum_k w_k * layer_k, 0, 1)
+
+confidence:
+  # A layer built from a single-day/monthly climatology or from NaN inputs cannot
+  # claim real-time confidence. These multipliers scale a layer's base_confidence.
+  climatology_penalty: 0.60   # applied to layers flagged climatology in provenance
+  clamp_penalty: 0.50         # applied where a lead is clamped outside the State window
+  invalid: 0.0                # where a layer's input is invalid/missing at a cell

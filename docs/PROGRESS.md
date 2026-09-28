@@ -113,3 +113,59 @@ inclusion of a `(berg,t0,lead)` sample uses only fixes at/before t0 (mutating
 post-t0 fixes cannot change it); threshold+window chosen on train only. Causal-
 inclusion sensitivity sweep ({0.5,1,2} km/day × {3,5,7} d) is a section in the M3
 report and moves the kept-sample count smoothly (no cliff at the default).
+
+## M4 — Explainable navigation risk map ✅
+
+A time-indexed, gridded risk field (EPSG:4326, 0.25°, 121×1440) built from **three
+traceable hazard layers** combined by a **transparent YAML-weighted sum** (no
+black-box fusion). Every cell's risk is reconstructable via `RiskMap.explain(lat,
+lon)`; each cell also stores its **dominant** layer and a **provenance-aware
+confidence**. Regenerate with `make risk` → `artifacts/risk/` +
+`reports/m4_risk.md` (nothing hand-entered).
+
+**Hazard layers** (`ps59/risk/layers.py`), weights in `config/risk.yaml`:
+1. **iceberg_encounter** (0.60) — per-cell probability ≥1 forecast berg is within
+   the 10 km keep-clear radius, via **seeded Monte-Carlo** (n=400, seed 59) of the
+   CV+ML forecast blob spread by the **cross-conformal isotropic σ per lead**
+   (1d→3.8, 2d→7.7, 3d→11.5, 5d→20.2, 7d→28.6 km). Combined across bergs as
+   P = 1 − Π(1 − p_berg). Order-independent + deterministic (per-berg seed).
+2. **sea_ice** (0.25) — explicit piecewise-linear hazard of SIC (0 below 0.15,
+   ramping to 1 at 0.80). **SIT is all-NaN → unused**, and the layer says so.
+3. **static** (0.15) — land/ice-shelf = 1 (impassable); shallow-water grounding
+   ramps 1 at ≤200 m depth to 0 at ≥1000 m, from BEDMAP3 bathymetry.
+
+**Combination:** `total = clip(Σ_k w_k · layer_k, 0, 1)`. Confidence down-weights
+climatology-forced (encounter) and clamped (lead-7 SIC) inputs.
+
+**Leakage discipline (identical to M3):** CV+ML is fit on the **berg-disjoint
+train** bergs only (chosen `gbm`, grouped-CV median 6.93 km — the M3 iceberg-split
+model). The map is built from the **held-out test bergs' out-of-sample forecasts**
+at t0 = 2020-07-01; the hindcast scores **only those held-out bergs**. The single
+cached State week is in a **train year** (2020-07), so the hold-out is berg-disjoint
+but **not** also later-year — stated plainly. Exact-t0 had <5 bergs so the eval
+window widened to **t0 ± 1 day** (6 held-out bergs), noted in the report.
+
+### Hindcast — matched AUC (truth cell vs 20 latitude-matched ocean controls)
+
+| lead | n pts | n bergs | matched AUC | 95% berg-bootstrap CI | risk@truth | risk@control |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 d | 11 | 5 | 0.909 | [0.838, 1.000] | 0.580 | 0.190 |
+| 2 d | 11 | 5 | 0.995 | [0.988, 1.000] | 0.498 | 0.200 |
+| 3 d | 11 | 5 | 1.000 | [1.000, 1.000] | 0.405 | 0.205 |
+| 5 d | 11 | 5 | 0.859 | [0.738, 0.979] | 0.292 | 0.204 |
+| 7 d | 11 | 5 | 0.791 | [0.659, 0.957] | 0.243 | 0.202 |
+| **all** | 55 | 5 | **0.911** | **[0.847, 0.986]** | 0.404 | 0.200 |
+
+**What works:** the map concentrates risk where the held-out bergs truly are — the
+pooled AUC CI lies well above 0.5, truth-cell risk falls toward the background as
+lead grows (encounter blob spreads with σ), and `explain()` reconstructs the total
+exactly. **What this is NOT:** because the map is built from the same bergs'
+forecasts, the AUC measures the **forecast + calibrated-uncertainty rasterization
+jointly** — it is **not** a claim that the map predicts *unseen* bergs' positions
+from scratch (that needs a berg-density climatology; see `FUTURE_WORK.md`). Reported
+this way in `reports/m4_risk.md` rather than as a standalone predictive win.
+**Caveats:** only 5 on-grid held-out bergs / 55 points at one t0 in one train year;
+lead 0 is the operational known-position map and is not hindcast-scored (it would be
+circular). Tests (`ps59/tests/test_risk.py`, 8) cover layer functions, seeded
+determinism, clipped weighted-sum + dominant + confidence, `explain()`
+reconstruction, and contract validity. Full suite: **86 passed**.
