@@ -1,0 +1,210 @@
+# PS59 State Builder Configuration
+# Single source of truth for grid definitions, time alignment, variable mappings, regridding methods, and missing-value policies.
+
+schema_version: "1.0.0"
+model_version: "state_builder_v1.0"
+description: "Standardized Antarctic Spatio-Temporal State for PS59"
+
+# Common Target Spatial Grid Definition
+grid:
+  spatial_reference: "EPSG:4326"
+  description: "Regular Equirectangular Latitude-Longitude Grid for Antarctic Domain"
+  latitude:
+    min: -90.0
+    max: -60.0
+    step: 0.25
+    direction: "ascending"  # [-90.0, -89.75, ..., -60.0]
+    coordinate_name: "latitude"
+    units: "degrees_north"
+    standard_name: "latitude"
+  longitude:
+    min: -180.0
+    max: 179.75
+    step: 0.25
+    convention: "[-180, 180)"  # Standard international convention
+    coordinate_name: "longitude"
+    units: "degrees_east"
+    standard_name: "longitude"
+  dimensions:
+    n_lat: 121
+    n_lon: 1440
+
+# Common Target Temporal Alignment
+temporal:
+  resolution: "1D"  # Daily
+  frequency: "D"
+  time_zone: "UTC"
+  format: "ISO-8601"
+  timestamp_anchor: "00:00:00Z"
+  time_coordinate_name: "time"
+  units: "days since 1970-01-01 00:00:00 UTC"
+  calendar: "standard"
+  max_interpolation_gap_hours: 48  # Never interpolate over gaps > 48h for daily series
+  time_range:
+    start_date: "2023-01-01"
+    end_date: "2023-01-07"
+
+# Spatial Regridding Methods (Variable-Specific)
+regridding:
+  sic:
+    method: "bilinear"
+    source_crs: "EPSG:3976"
+    target_crs: "EPSG:4326"
+    extrapolate: false
+    bounds_handling: "nan"
+  sst:
+    method: "bilinear"
+    source_crs: "EPSG:4326"
+    target_crs: "EPSG:4326"
+    bounds_handling: "nan"
+  ocean_currents:
+    method: "bilinear"
+    source_crs: "EPSG:4326"
+    target_crs: "EPSG:4326"
+    bounds_handling: "nan"
+    domain_cutoff_lat: -80.0  # GLORYS12V1 coverage limit
+    fill_missing_domain_with: "nan"  # NEVER zero!
+  wind:
+    method: "bilinear"
+    source_crs: "EPSG:4326"
+    target_crs: "EPSG:4326"
+    bounds_handling: "nan"
+  bathymetry:
+    method: "nearest_s2d"  # or linear
+    source_crs: "EPSG:3031"
+    target_crs: "EPSG:4326"
+    bounds_handling: "nan"
+  masks:
+    method: "nearest"  # Nearest neighbor for categorical masks to preserve 0/1 integers
+    source_crs: "EPSG:3031"
+    target_crs: "EPSG:4326"
+
+# Missing-Value Policy
+missing_values:
+  policy: "explicit_mask_and_nan"
+  forbid_accidental_zero_fill: true
+  fill_value_netcdf: "NaN"  # In xarray/NetCDF floating point, IEEE NaN
+  rules:
+    ocean_currents_south_of_80S: "NaN"
+    missing_observations: "NaN"
+    land_ocean_mask_convention:
+      land: 1
+      ocean: 0
+    ice_shelf_mask_convention:
+      ice_shelf: 1
+      other: 0
+
+# Variables in the Standardized Output State
+variables:
+  sic:
+    output_name: "sic"
+    standard_name: "sea_ice_area_fraction"
+    units: "fraction"
+    valid_range: [0.0, 1.0]
+    dtype: "float32"
+    source_dataset: "NSIDC G02202 V6"
+    source_var: "cdr_sea_ice_conc"
+    is_dynamic: true
+
+  sst:
+    output_name: "sst"
+    standard_name: "sea_surface_temperature"
+    units: "K"
+    valid_range: [270.0, 315.0]
+    dtype: "float32"
+    source_dataset: "Copernicus OSTIA Reprocessed"
+    source_var: "analysed_sst"
+    is_dynamic: true
+
+  ocean_u:
+    output_name: "ocean_u"
+    standard_name: "surface_eastward_sea_water_velocity"
+    units: "m s-1"
+    valid_range: [-3.0, 3.0]
+    dtype: "float32"
+    source_dataset: "Copernicus GLORYS12V1"
+    source_var: "uo"
+    is_dynamic: true
+    coverage_note: "Coverage limited to ~80°S. South of 80°S is NaN."
+
+  ocean_v:
+    output_name: "ocean_v"
+    standard_name: "surface_northward_sea_water_velocity"
+    units: "m s-1"
+    valid_range: [-3.0, 3.0]
+    dtype: "float32"
+    source_dataset: "Copernicus GLORYS12V1"
+    source_var: "vo"
+    is_dynamic: true
+    coverage_note: "Coverage limited to ~80°S. South of 80°S is NaN."
+
+  wind_u:
+    output_name: "wind_u"
+    standard_name: "surface_eastward_wind"
+    units: "m s-1"
+    valid_range: [-50.0, 50.0]
+    dtype: "float32"
+    source_dataset: "ERA5 Single Levels"
+    source_var: "u10"
+    is_dynamic: true
+
+  wind_v:
+    output_name: "wind_v"
+    standard_name: "surface_northward_wind"
+    units: "m s-1"
+    valid_range: [-50.0, 50.0]
+    dtype: "float32"
+    source_dataset: "ERA5 Single Levels"
+    source_var: "v10"
+    is_dynamic: true
+
+  bathymetry:
+    output_name: "bathymetry"
+    standard_name: "bed_elevation"
+    units: "m"
+    valid_range: [-9000.0, 5000.0]
+    dtype: "float32"
+    source_dataset: "BEDMAP3"
+    source_var: "bed"
+    is_dynamic: false
+
+  land_mask:
+    output_name: "land_mask"
+    standard_name: "land_binary_mask"
+    units: "1"
+    valid_range: [0, 1]
+    dtype: "int8"
+    source_dataset: "SCAR ADD v7.12"
+    source_var: "land"
+    is_dynamic: false
+    description: "1=grounded rock/ice land, 0=ocean/cavity"
+
+  ice_shelf_mask:
+    output_name: "ice_shelf_mask"
+    standard_name: "ice_shelf_binary_mask"
+    units: "1"
+    valid_range: [0, 1]
+    dtype: "int8"
+    source_dataset: "SCAR ADD v7.12"
+    source_var: "ice_shelf"
+    is_dynamic: false
+    description: "1=floating ice shelf, 0=other"
+
+  ocean_current_valid_mask:
+    output_name: "ocean_current_valid_mask"
+    standard_name: "ocean_current_domain_validity_mask"
+    units: "1"
+    valid_range: [0, 1]
+    dtype: "int8"
+    source_dataset: "State Builder Coverage Engine"
+    source_var: "glorys_domain"
+    is_dynamic: false
+    description: "1=valid oceanic domain for GLORYS (north of ~80°S), 0=unobserved/cavity"
+
+# File Paths (Configurable - No Hardcoded User Paths)
+paths:
+  raw_data_dir: "data/raw"
+  mock_data_dir: "data/mock/raw"
+  output_dir: "outputs"
+  output_filename: "state.nc"
+  validation_report: "outputs/validation_report.json"

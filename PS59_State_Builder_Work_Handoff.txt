@@ -1,0 +1,190 @@
+
+PS59 — State Builder Work Handoff
+Data → Unified Antarctic Spatio-Temporal State
+Owner: Person 1. The State Builder is the common foundation and interface for PS59. It transforms heterogeneous sea-ice, ocean, atmosphere, and related datasets into one clean, spatially aligned, temporally aligned, reproducible state that the forecasting, iceberg, and navigation modules can consume.
+1. Mission
+Build a deterministic pipeline: Raw Data → Adapters → Cleaning/QC → Spatial Alignment → Temporal Alignment → Missing-Data Handling → Unit/Feature Standardization → Canonical State → ML Windows. Do not build forecasting or routing logic here.
+Own dataset ingestion and provenance.
+Own the canonical Antarctic grid and time axis.
+Own coordinate/unit conventions, masks, missing-value rules and QC.
+Own the shared State schema and sample State file.
+Provide reproducible model-ready windows without leaking future information.
+2. Inputs
+Sea ice: SIC, SIT and any other selected sea-ice variables.
+Ocean: SST, ocean-current U/V and other agreed ocean variables.
+Atmosphere: wind U/V, temperature, pressure and other selected forcing variables.
+Iceberg observations: ID, timestamp, latitude, longitude and available size/shape attributes.
+Static layers: land/coast/ocean mask and other agreed static features.
+Project configuration: domain, grid resolution, timestep, variables, units, history window and forecast horizon.
+3. Canonical Grid — Freeze This Early
+1. Define the Antarctic spatial domain.
+2. Choose one coordinate/projection convention and target resolution.
+3. Generate deterministic grid coordinates.
+4. Create the common land/invalid mask.
+5. Save the grid definition as a versioned configuration/artifact.
+6. All downstream forecasts and routing must use this grid unless an explicit conversion is documented.
+4. Temporal Alignment
+Choose the canonical project timestep after checking the collected datasets.
+Convert timestamps to UTC and sort them.
+Define how higher/lower-frequency sources are aggregated or interpolated.
+Do not interpolate across long gaps without recording the imputation.
+Preserve source timestamps/quality information where useful.
+Guarantee that State(t) contains no information from after t.
+5. Variable Standardization
+Canonical variable
+Meaning
+Unit
+Handling
+sic
+Sea-Ice Concentration
+0–1 or 0–100; freeze one
+range/QC + validity mask
+sit
+Sea-Ice Thickness
+m
+range/QC + validity mask
+sst
+Sea Surface Temperature
+°C or K; freeze one
+convert once
+ocean_u
+Ocean current U
+m/s
+convert once
+ocean_v
+Ocean current V
+m/s
+convert once
+wind_u
+Wind U
+m/s
+convert once
+wind_v
+Wind V
+m/s
+convert once
+temperature
+Atmospheric temperature
+°C or K; freeze one
+convert once
+pressure
+Pressure
+Pa or hPa; freeze one
+convert once
+This list is the starting contract. Final variables must be based on the datasets actually collected. Optional variables must be explicitly marked optional.
+6. Spatial Alignment
+1. Read each dataset in its native coordinate system.
+2. Normalize latitude ordering and longitude convention.
+3. Reproject when required.
+4. Resample/interpolate onto the canonical grid using a method appropriate to the variable.
+5. Use nearest-neighbor or another appropriate method for masks/categorical data.
+6. Keep a validity mask for each variable.
+7. Run orientation, coverage, coordinate-range and physical-range checks after alignment.
+7. Missing Data + Quality Control
+Convert source fill values to the canonical missing representation.
+Never silently convert missing values to physical zero.
+Create per-variable validity masks.
+Use only justified interpolation/imputation rules.
+Record observed vs interpolated/imputed status when feasible.
+Flag large gaps rather than blindly filling them.
+Check physical ranges and impossible coordinates.
+Check duplicate observations/timestamps.
+For iceberg tracks, flag implausible position jumps for downstream review.
+Generate a QC summary with coverage and missingness.
+8. Shared Feature Construction
+Wind magnitude/direction if agreed.
+Ocean-current magnitude/direction if agreed.
+Season/day-of-year encodings if useful.
+Spatial coordinate channels if models need them.
+Static mask channels.
+Only deterministic features that are available in both training and inference.
+Model-specific features belong inside the relevant model module, not inside the State Builder.
+9. Normalization
+Choose a normalization strategy per continuous variable.
+Fit scalers using TRAINING data only.
+Save scaler parameters as a versioned artifact.
+Apply the same parameters to validation, test and inference.
+Keep original physical units available through metadata or reversible transformation.
+Never fit normalization using future/test data.
+10. ML Window Generation
+Provide a reusable mechanism for historical windows. Conceptually:
+X[t-L+1:t] = L past timesteps × channels × Y × X
+The exact L and forecast horizon H are configurable by the forecasting teammate. The State Builder must guarantee that the input window contains only information available at the prediction time.
+11. Canonical State Output
+time
+latitude
+longitude
+canonical variables/channels
+per-variable validity masks
+land/invalid mask
+units
+grid metadata
+source/data-version metadata
+schema_version
+generated_at
+Recommended primary format: NetCDF for gridded scientific data. Zarr may be considered if scale demands it. Keep one agreed project format.
+12. State Schema — Conceptual
+State {  schema_version: "1.0"  time: [...]  latitude: [...]  longitude: [...]  variables:    sic: [time, y, x]    sit: [time, y, x]    sst: [time, y, x]    ocean_u: [time, y, x]    ocean_v: [time, y, x]    wind_u: [time, y, x]    wind_v: [time, y, x]    temperature: [time, y, x]    pressure: [time, y, x]  masks:    land_mask: [y, x]    valid_<variable>: [time, y, x]  metadata:    units: {...}    grid_definition: ...    source_versions: {...}    generated_at: ...}
+13. Interface to the Other Three People
+P2 — Sea-Ice Forecasting
+Input: historical State window on the canonical grid.
+P2 selects required channels; P2 does not redo raw-data alignment.
+P2 outputs SeaIceForecast on the same grid and documented time convention.
+P3 — Iceberg Trajectory
+Input: aligned environmental state plus separate historical iceberg observations.
+P3 may create model-specific features, but canonical environmental variables come from this State.
+P3 outputs IcebergForecast with timestamps, coordinates and uncertainty.
+P4 — Risk/Navigation/Application
+Input: current/relevant State layers, the common grid/mask, and forecasts from P2/P3.
+P4 creates route-specific costs but does not redo global preprocessing.
+Route output preserves project coordinate and time conventions.
+14. Independent Development Strategy
+Create a tiny synthetic dataset using the exact final schema.
+Create a small real-data sample covering a limited domain/time period.
+Unit-test each dataset adapter independently.
+Unit-test spatial and temporal alignment independently.
+Unit-test missing-data/QC behavior.
+Validate the final State against the schema.
+Publish a stable sample_state.nc so P2, P3 and P4 can develop immediately.
+15. Testing Checklist
+Coordinates are correct and consistently ordered.
+All timestamps are UTC and sorted.
+No unintended duplicate timestamps.
+No hidden source fill values remain.
+Physical variables pass documented range checks or are flagged.
+All required variables match canonical dimensions.
+Masks align exactly with their arrays.
+Train/validation/test separation avoids temporal leakage.
+Scaler is fitted only on training data.
+Save/reload preserves values and metadata.
+A downstream consumer can load the sample State without manual fixes.
+16. Deliverables
+Dataset adapters/loaders.
+Canonical grid configuration.
+Variable dictionary and unit conventions.
+Spatial + temporal preprocessing.
+Missing-data + QC pipeline.
+Feature construction utilities.
+Training-only normalization/scaler artifacts.
+State schema.
+State generation script/module.
+Sequence/window generator.
+Sample State file for teammates.
+Unit and contract tests.
+README with exact run instructions.
+Data provenance/version metadata.
+17. Recommended Repository Structure
+state_builder/├── adapters/│   ├── sea_ice.py│   ├── ocean.py│   ├── atmosphere.py│   └── iceberg.py├── config/│   ├── grid.yaml│   ├── variables.yaml│   └── temporal.yaml├── preprocessing/│   ├── spatial.py│   ├── temporal.py│   ├── units.py│   ├── missing.py│   └── qc.py├── features/│   └── derived.py├── normalization/│   └── scaler.py├── sequences/│   └── windows.py├── schemas/│   └── state_schema.py├── tests/├── examples/│   └── sample_state.nc├── build_state.py└── README.md
+18. Definition of Done
+One command can build a State from configured data sources.
+Grid/time/variable conventions are deterministic and documented.
+Required variables have correct units, dimensions and masks.
+Missing data and QC flags are explicit.
+No future information leaks into a State used for training.
+A sample State is available to all downstream teammates.
+P2 can train/run a Sea-Ice model from the sample State.
+P3 can train/run the Iceberg model from the environmental State + track data.
+P4 can build navigation using the common grid/mask and mock forecasts.
+Schema is versioned and documented.
+19. Golden Rule
+The State Builder owns the meaning and alignment of the data; downstream modules own the models. Once this schema is frozen, nobody should silently reinterpret a variable, change its units, change its grid, or preprocess the same canonical variable differently.

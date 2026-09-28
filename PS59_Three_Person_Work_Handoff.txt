@@ -1,0 +1,207 @@
+
+PS59 — Parallel Development Handoff
+Three-person work split after State Builder ownership
+Purpose: give each teammate a self-contained module that can be developed, tested, and demonstrated independently, while enforcing fixed interfaces so the three modules can be plugged into the State Builder and into one another without rewriting internal code.
+1. System Architecture
+The project is divided into four modules. Person 1 (the State Builder owner) produces the standardized Antarctic state. The three tasks below consume that state or its standardized derivatives.
+State Builder (Person 1): raw datasets → cleaned/aligned spatio-temporal state.
+TASK 1 — Sea-Ice Forecasting (Person 2): state → future sea-ice concentration maps.
+TASK 2 — Iceberg Trajectory + Physics (Person 3): iceberg observations + environmental state → future iceberg trajectories and uncertainty.
+TASK 3 — Risk, Navigation + Application (Person 4): forecasts + state → dynamic risk/cost map → safe route → evaluation/API/dashboard.
+Core rule: teammates must communicate through agreed data contracts, not by importing each other's private implementation. During development, mock files must be supported.
+2. Common Integration Contract
+These conventions should be frozen before implementation:
+Contract
+Rule
+Spatial reference
+Use one common latitude/longitude grid definition supplied by the State Builder. Never silently change the grid inside downstream modules.
+Time
+Use UTC timestamps in ISO-8601 format. Every prediction must carry its valid time.
+Coordinates
+Latitude/longitude arrays must be explicitly included or referenced through the shared grid metadata.
+Missing values
+Use one documented missing-value convention. Downstream modules must never interpret NaN/missing as a physical zero.
+Units
+Store physical units in metadata and document them in the schema.
+Versioning
+Every output should include schema_version, model_version, generated_at, and input time range.
+No hidden preprocessing
+If a model requires scaling/normalization, save the scaler/config and make inference reproduce training preprocessing exactly.
+No internal imports
+P2 must not import P3 code; P3 must not import P2 internals; P4 must not depend on private model classes.
+3. TASK 1 — Sea-Ice Forecasting
+Owner: Person 2
+Goal: build a reproducible model that receives the State Builder's historical spatio-temporal state and predicts future Antarctic sea-ice concentration (SIC). The first version should prioritize a robust end-to-end baseline over model complexity.
+3.1 Inputs
+Historical state produced by the State Builder.
+At minimum: historical SIC. Use additional aligned variables exposed by the State Builder when available (e.g., SIT, SST, ocean velocity, wind and atmospheric variables).
+A sequence of past timesteps defined in configuration, e.g. lookback window L.
+Forecast horizon H defined in configuration, e.g. next 1/3/7 timesteps.
+Shared grid metadata: latitude, longitude, resolution, mask/valid region.
+Training/validation/test split configuration based on time, not random leakage across time.
+3.2 Work to do
+1. Create a dataset loader that consumes the State Builder output without modifying its meaning.
+2. Create temporal input windows: X[t-L+1:t] → Y[t+1:t+H].
+3. Implement a simple persistence baseline: future SIC = latest observed SIC.
+4. Implement the first ML model (recommended starting point: ConvLSTM or another compact spatio-temporal CNN model).
+5. Train with reproducible configuration: seed, model config, normalization/scaler, checkpoint.
+6. Evaluate against the persistence baseline.
+7. Implement inference that accepts a state window and returns future SIC on the exact same grid.
+8. Optionally add uncertainty estimation after the deterministic model is stable.
+9. Create unit/integration tests for shape, time alignment, inverse normalization, and inference output.
+3.3 Output Contract
+Primary output: SeaIceForecast.
+valid_time: [t+1, ..., t+H]
+latitude / longitude: shared State Builder grid
+sic: [H, Y, X] forecast array
+optional uncertainty: [H, Y, X] or documented alternative
+units: SIC convention used by the project (document whether stored as 0–1 or 0–100)
+model_version, schema_version, input_time_range
+Recommended file: sea_ice_forecast.nc (NetCDF) plus a small metadata JSON if useful.
+3.4 Independent Development
+P2 must be able to work before P1's final implementation is finished. Create a synthetic/mock State Builder dataset with the exact final schema. Once P1's real state file is available, only the loader path/config should change.
+3.5 Acceptance Criteria
+Model trains from the standardized state without manual data manipulation.
+Persistence baseline is included.
+No future information leaks into training inputs.
+Prediction has exactly the documented grid and timestamps.
+Inference can run from a saved checkpoint on a new state window.
+Output can be consumed by Task 3 without importing P2's code.
+4. TASK 2 — Iceberg Trajectory + Physics-Informed Drift
+Owner: Person 3
+Goal: predict future iceberg positions/trajectories from historical iceberg tracks and environmental forcing. The module must expose a clean trajectory output that the navigation/risk module can consume.
+4.1 Inputs
+Historical iceberg observations: iceberg_id, timestamp, latitude, longitude; size/dimensions if available.
+Environmental variables from the State Builder or a shared aligned environmental dataset: wind, ocean current, SST and other agreed variables.
+For each iceberg prediction request: latest position, recent track window, forecast start time and horizon.
+Optional sea-ice forecast from Task 1 if the team decides it should be an explicit feature; this must be treated as an optional interface, not a hard dependency for initial development.
+4.2 Work to do
+1. Clean and standardize historical iceberg trajectories; remove impossible jumps and document filtering rules.
+2. Build a trajectory dataset using a configurable historical window.
+3. Create a simple baseline such as persistence/constant-velocity drift.
+4. Build the first trajectory model. A practical initial approach is a sequence model (LSTM/GRU/Temporal model) using recent positions plus environmental forcing.
+5. Add physics-informed features/constraints where justified: wind forcing, ocean-current forcing, Coriolis-related behavior or other physically meaningful terms supported by the available data.
+6. Predict a trajectory over the configured horizon.
+7. Add uncertainty. At minimum, output an error radius/corridor based on validation residuals; a probabilistic/ensemble method can be added later.
+8. Validate on held-out historical tracks, keeping entire trajectories separated between train and test.
+9. Create inference and tests independent of Task 4's routing implementation.
+4.3 Output Contract
+Primary output: IcebergForecast.
+iceberg_id
+valid_time: [t+1, ..., t+H]
+latitude / longitude for every predicted timestep
+uncertainty_radius or uncertainty representation
+optional confidence score
+model_version, schema_version, input_time_range
+Recommended file: iceberg_forecast.json for sparse trajectories, or Parquet/NetCDF if the number of predicted icebergs becomes large.
+4.4 Independent Development
+P3 must create a mock trajectory file containing several synthetic icebergs moving through the shared grid. This allows the risk engine and route module to be tested without waiting for the trained model.
+4.5 Acceptance Criteria
+Trajectory model beats or is meaningfully compared against the baseline on held-out tracks.
+Predicted coordinates are physically plausible and remain within the project's Antarctic domain.
+Uncertainty is always present in the output or explicitly marked unavailable.
+No trajectory from the same iceberg leaks across train/test splits.
+Output follows the common timestamp/grid conventions.
+Task 3 can read the output without importing the model.
+5. TASK 3 — Risk, Navigation, Evaluation + Dashboard
+Owner: Person 4
+Goal: turn predicted environmental hazards into a dynamic navigation cost surface, compute a route, expose the result through an API, and visualize/evaluate the complete system.
+5.1 Inputs
+SeaIceForecast from Task 1.
+IcebergForecast from Task 2.
+Current/environmental state from the State Builder.
+Vessel configuration: start, destination, vessel speed/constraints and any agreed ice/navigation limits.
+Optional weather/ocean forecast variables if available in the State Builder output.
+A shared Antarctic grid and land/invalid-area mask.
+5.2 Work to do
+1. Build a risk layer for sea ice. Convert predicted SIC/SIT or agreed sea-ice variables into a documented navigability/risk score.
+2. Build an iceberg risk layer. Map predicted iceberg locations and uncertainty corridors onto the navigation grid.
+3. Add environmental/route costs such as distance, adverse currents, weather penalties or fuel proxies where data supports them.
+4. Combine layers into one total cost function. Keep weights/configuration outside the code so they can be changed without rewriting the algorithm.
+5. Implement land/coast/forbidden-region masking.
+6. Implement A* as the initial routing algorithm. Dijkstra can be retained as a validation/reference implementation.
+7. Produce a route as ordered latitude/longitude waypoints.
+8. Compute route metrics: distance, estimated fuel/cost, sea-ice exposure, iceberg exposure and total route score.
+9. Build an API that accepts a navigation request and returns a standardized NavigationResult.
+10. Build the dashboard/map using mock outputs first, then connect the real outputs.
+11. Add end-to-end tests using fixed sample forecast files.
+5.3 Output Contract
+Primary output: NavigationResult.
+route: ordered list of {latitude, longitude, valid_time} waypoints
+distance_km
+estimated_fuel_or_cost
+sea_ice_exposure / risk
+iceberg_exposure / risk
+total_cost
+route_status / feasibility
+model/config/schema versions
+Recommended file: navigation_result.json.
+5.4 Dashboard requirements
+Antarctic map with the common project grid.
+Sea-ice forecast layer.
+Iceberg current/predicted positions and uncertainty.
+Risk/cost heatmap.
+Start and destination.
+Calculated route.
+Route statistics and warnings.
+Ability to change forecast time/horizon if supported.
+5.5 Independent Development
+P4 must not wait for trained models. Create deterministic mock SeaIceForecast and IcebergForecast files and use them to build the complete risk → A* → API → dashboard pipeline. When the real model outputs arrive, replace only the input files/API source.
+5.6 Acceptance Criteria
+Routing never crosses land or explicitly forbidden cells.
+High-risk/blocked regions produce higher cost or become impassable according to the documented rules.
+The route is reproducible for fixed inputs/configuration.
+API output follows NavigationResult schema.
+Dashboard can render mock and real outputs using the same interface.
+Evaluation reports route distance, cost/fuel proxy, ice exposure and iceberg exposure.
+6. How the Three Modules Must Work Together
+The intended dependency chain is deliberately one-directional:
+State Builder → Sea-Ice Forecast + Iceberg Forecast → Risk/Cost Map → A* Route → Dashboard
+P2 and P3 should work in parallel. P4 should work in parallel using mock forecast files. Nobody should wait for another person's training run to start their own development.
+7. Shared Schemas
+Freeze these conceptual schemas early.
+Object
+Producer
+Required contents
+State
+Person 1
+timestamp, grid, aligned environmental variables, units, mask
+SeaIceForecast
+Person 2
+valid_time, grid, SIC forecast, optional uncertainty, metadata
+IcebergForecast
+Person 3
+iceberg_id, valid_time, predicted lat/lon, uncertainty, metadata
+NavigationResult
+Person 4
+route waypoints, distance, cost/fuel, ice risk, iceberg risk, metadata
+8. Git / Integration Rules
+Each person works primarily inside their own module directory.
+Do not modify another person's internal code without agreement.
+Shared schemas are changed only by team agreement.
+Every module must contain a README explaining how to run it independently.
+Every module must contain at least one small deterministic test dataset.
+Commit runnable code, not only notebooks. Notebooks may be used for exploration but the final pipeline must be script/module based.
+Keep model/config paths in configuration files or environment variables; never hard-code another person's machine path.
+Use the same Python version/environment specification for the project.
+Before merging, run the module's tests plus one contract test against the expected input/output schema.
+9. Integration Order
+1. Freeze the State Builder output schema and shared grid definition.
+2. P2 and P3 create mock State/forecast files and begin independently.
+3. P4 creates mock SeaIceForecast + IcebergForecast and completes the routing/API/dashboard pipeline.
+4. P2 connects the real State Builder output and produces the first real SeaIceForecast.
+5. P3 connects real iceberg data/environmental state and produces the first real IcebergForecast.
+6. P4 replaces mocks with real forecast files.
+7. Run end-to-end inference on one fixed historical case.
+8. Run evaluation on held-out cases.
+9. Only after the complete pipeline works, increase model complexity and optimize performance.
+10. Definition of Done
+The project is considered integrated when one command/API call can take a fixed navigation request and produce: (1) the relevant state, (2) future sea-ice forecast, (3) future iceberg trajectories, (4) combined risk/cost map, (5) route, and (6) visual/evaluation output — without manual editing of intermediate files.
+11. What NOT to Do
+Do not make the routing module depend on a specific neural-network architecture.
+Do not make the dashboard depend on model internals.
+Do not silently change units or coordinate conventions.
+Do not train/test using randomly mixed timesteps from the same trajectory when that causes temporal leakage.
+Do not add a new required variable to a shared schema without telling the other three people.
+Do not wait for the final trained model before building downstream components; use mocks.
+Do not optimize model complexity before establishing a complete working baseline.

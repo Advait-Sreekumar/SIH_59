@@ -1,0 +1,43 @@
+# --- PS59 .gitignore ---
+
+# Large / regenerable data & artifacts (never committed)
+data/
+artifacts/
+outputs/
+sample_state.nc
+**/examples/*.nc
+reports/**/*.png
+reports/**/*.npz
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+.eggs/
+build/
+dist/
+.installed.cfg
+
+# Test / tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.cache/
+
+# Virtual envs
+.venv/
+venv/
+env/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Office lock/temp files from handoff docs
+~$*

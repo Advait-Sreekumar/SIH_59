@@ -1,0 +1,147 @@
+# PS59 Data Manifest — maps canonical inputs to the REAL files under data/.
+# Every path here was verified to exist and parse (see docs/data_inventory.md).
+# Provenance and honest limitations are carried through to the State metadata.
+
+data_root: "data"
+
+# ---------------------------------------------------------------------------
+# Modelling scope (user-approved): Full Antarctic, 2020-2023.
+# 2020-2023 is the SIC x iceberg-track temporal overlap (the clean real pairing).
+# ---------------------------------------------------------------------------
+scope:
+  domain: "full_antarctic"
+  time_start: "2020-01-01"
+  time_end: "2023-12-31"
+  # Small default window used for the M1 State demo artifact (fast to build/cache).
+  demo_window:
+    start: "2020-07-01"
+    end: "2020-07-07"
+
+# ---------------------------------------------------------------------------
+# Sea-ice concentration — NSIDC G02202 v06r00. Real, daily, 2020-2025.
+# Native CRS EPSG:3412 (projected x/y, NO lat/lon coords -> reproject with pyproj).
+# ---------------------------------------------------------------------------
+sic:
+  status: "real"
+  kind: "seaice_conc"
+  dir: "sic"
+  pattern: "sic_pss25_*_v06r00.nc"
+  variable: "cdr_seaice_conc"
+  units: "fraction"          # 0-1
+  crs: "EPSG:3412"
+  coord_type: "projected_xy" # x,y metres -> lat/lon via pyproj
+  cadence: "daily"
+  source: "NOAA/NSIDC G02202 v06r00 CDR"
+
+# ---------------------------------------------------------------------------
+# Sea-ice thickness — three products, sparse. AMSR monthly overlaps 2020-2023.
+# Used as a low-cadence auxiliary channel (nearest within max-gap).
+# ---------------------------------------------------------------------------
+sit:
+  status: "real_sparse"
+  kind: "thickness"
+  dir: "sit"
+  products:
+    - name: "amsr"
+      pattern: "SIT_AMSR_sh_c2esaD1_*.nc"
+      variable: "sea_ice_thickness"
+      units: "m"
+      crs: "laea_south"
+      coord_type: "latlon_2d"
+      cadence: "monthly"
+    - name: "esacci"
+      pattern: "ESACCI-SEAICE-L3C-SITHICK-*.nc"
+      variable: "sea_ice_thickness"
+      units: "m"
+      crs: "EPSG:6932"
+      coord_type: "latlon_2d"
+      cadence: "monthly"
+    - name: "smos_cs2"
+      pattern: "W_XX-ESA-SMOS_CS2_S3A_S3B-*.nc"
+      variable: "sea_ice_thickness"
+      units: "m"
+      crs: "EPSG:6932"
+      coord_type: "latlon_2d"
+      cadence: "weekly"
+  source: "ESA-CCI / AMSR / SMOS+CS2"
+
+# ---------------------------------------------------------------------------
+# Ocean currents + SSH — GLORYS12. SINGLE DAY (2026-06-23) -> CLIMATOLOGY ONLY.
+# Broadcast across the timeline; flagged is_climatology=true in provenance.
+# ---------------------------------------------------------------------------
+ocean_currents:
+  status: "climatology_single_day"
+  kind: "glorys"
+  dir: "."
+  pattern: "cmems_mod_glo_phy_my_0.083deg_P1D-m_*.nc"
+  variables: { u: "uo", v: "vo", ssh: "zos" }
+  units: "m s-1"
+  crs: "EPSG:4326"
+  cadence: "single_day_snapshot"
+  is_climatology: true
+  climatology_date: "2026-06-23"
+  note: "Single global day; used as a static current/SSH climatology, NOT time-matched forcing."
+  source: "Copernicus GLORYS12V1"
+
+# ---------------------------------------------------------------------------
+# SST — OSTIA L4. SINGLE DAY (2026-03-31) -> CLIMATOLOGY ONLY.
+# ---------------------------------------------------------------------------
+sst:
+  status: "climatology_single_day"
+  kind: "ostia"
+  dir: "."
+  pattern: "METOFFICE-GLO-SST-L4-REP-OBS-SST_*.nc"
+  variable: "analysed_sst"
+  units: "K"
+  crs: "EPSG:4326"
+  cadence: "single_day_snapshot"
+  is_climatology: true
+  climatology_date: "2026-03-31"
+  note: "Single global day; used as a static SST climatology, NOT time-matched forcing."
+  source: "Met Office OSTIA L4 REP"
+
+# ---------------------------------------------------------------------------
+# Wind / pressure — ERA5 file is a DEGENERATE SINGLE POINT (lat=lon=0).
+# NOT usable as a gridded field. Decision: ML-absorb wind; keep schema slot empty.
+# ---------------------------------------------------------------------------
+wind:
+  status: "unusable_single_point"
+  dir: "49c734f2cba7fb263207c58d64602332"
+  pattern: "reanalysis-era5-single-levels-timeseries-*.nc"
+  usable_as_grid: false
+  decision: "ml_absorb"
+  note: "ERA5 timeseries product for one point (lat=lon=0). Wind/pressure fields left NaN; ML residual absorbs wind. Schema slots retained."
+  source: "ERA5 single-levels timeseries"
+
+# ---------------------------------------------------------------------------
+# Bathymetry / masks — BEDMAP3 (static). EPSG:3031, 500 m -> coarsened.
+# ---------------------------------------------------------------------------
+bathymetry:
+  status: "real"
+  dir: "bed"
+  bed_tif: "bm3_bed.tif"
+  mask_tif: "bm3_masks.tif"
+  netcdf: "bedmap3.nc"
+  crs: "EPSG:3031"
+  source: "BEDMAP3 (BAS)"
+
+# ---------------------------------------------------------------------------
+# Iceberg tracks — BYU stats_database_v7.1 (cleaned, per-berg). THE TARGET.
+# 191 bergs, 290,859 daily fixes, 1989-2023. date=YYYYDDD, id=filename stem.
+# ---------------------------------------------------------------------------
+icebergs:
+  status: "real"
+  dir: "stats_database_v7.1"
+  pattern: "*.csv"
+  date_format: "YYYYDDD"
+  columns:
+    date: "date"
+    lat: "lat"
+    lon: "lon"
+    displacement_km: "disp"
+    size_km2: "size"
+    velocity_angle: "vel_angle"
+    date_gap_days: "date_gap"
+  id_from: "filename_stem"
+  crs: "EPSG:4326"
+  source: "BYU/NIC Antarctic Iceberg Database v7.1"
