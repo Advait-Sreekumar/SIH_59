@@ -1,0 +1,59 @@
+# PS59 M5 — Uncertainty-aware route planner configuration.
+#
+# Every tunable the planner uses lives here so nothing is hidden in code. The
+# vessel speed model and the hard-avoid thresholds are ENGINEERING ASSUMPTIONS
+# (labelled below): PS59 has no vessel-performance data, so we adopt a documented
+# curve for one stated vessel class. Change a number here and the routes, the
+# Pareto front and the report all move with it.
+
+# ---- Vessel class + speed-vs-sea-ice model (ASSUMPTION) -------------------- #
+# ASSUMPTION: an ice-strengthened Antarctic research/supply vessel, ~Polar Class
+# 5 (PC5). We have no measured speed-in-ice curve, so we adopt a simple, stated,
+# piecewise-linear one. Speeds are in km/h (knots noted for context, 1 kn = 1.852
+# km/h). This is deliberately conservative and documented, NOT calibrated to data.
+vessel:
+  class: "PC5 ice-strengthened research/supply vessel (ASSUMPTION)"
+  v_open_water_kmh: 25.9      # ~14.0 kn in open water (SIC <= sic_free)
+  v_min_kmh: 3.7              # ~2.0 kn at the sic_slow threshold (heavy pack)
+  sic_free: 0.15             # at/below this SIC the vessel makes full speed
+  sic_slow: 0.80             # at this SIC speed has fallen to v_min_kmh
+  hard_avoid_sic: 0.90       # ASSUMPTION: SIC >= this is impassable for PC5
+  nan_speed_kmh: 3.7         # NaN SIC = unknown ice -> treat cautiously (v_min)
+
+# ---- Risk-aware edge cost -------------------------------------------------- #
+# edge_cost = travel_time_h + lambda * risk * travel_time_h   (risk-weighted hours)
+# risk in [0,1] is the time-dependent total risk at the destination cell, read at
+# the ship's ETA there. lambda trades safety against time; swept below.
+cost:
+  lambda_grid: [0.0, 0.5, 1.0, 2.0, 4.0, 8.0]
+  risk_cap: 0.85             # cells whose time-dependent risk exceeds this are
+                             # hard-avoided (never traversed), like land
+  nan_risk: 0.80             # NaN risk cell = elevated uncertainty, NOT safe:
+                             # traversable but costly (kept below risk_cap)
+
+# ---- Recommended-lambda selection RULE (stated, applied before eval) ------- #
+# Pick the SMALLEST lambda whose risk-aware route cuts modelled risk exposure by
+# >= target_risk_reduction_pct vs the shortest-distance route WHILE adding
+# <= max_distance_overhead_pct extra distance. If none qualifies, fall back to the
+# Pareto "knee": the lambda maximising (risk_reduction_pct / max(overhead_pct,1)).
+recommended_rule:
+  target_risk_reduction_pct: 25.0
+  max_distance_overhead_pct: 25.0
+
+# ---- Monte-Carlo sampled-world evaluation ---------------------------------- #
+# Iceberg "worlds" are drawn from the persisted CV+ML forecast blobs
+# (artifacts/risk/forecast_bergs.json): per world, each berg is sampled from its
+# calibrated isotropic-sigma Gaussian at each lead. A close encounter = a route
+# waypoint within safety_radius_km of a sampled berg at the matching ETA/lead.
+evaluation:
+  n_worlds: 500
+  seed: 59
+  safety_radius_km: 10.0
+
+# ---- Search window --------------------------------------------------------- #
+# The planner searches a regional lat/lon window around start+goal (plus margin)
+# rather than the whole 121x1440 grid — keeps A* fast and the voyage is regional.
+# Scenarios are kept away from the +/-180 dateline (wrap is a stated limitation).
+search:
+  lat_margin_deg: 3.0
+  lon_margin_deg: 8.0

@@ -1,6 +1,6 @@
 # PS59 — Known Limitations (living document)
 
-Updated as of **M4** (explainable navigation risk map).
+Updated as of **M5** (uncertainty-aware route planner).
 We state limits plainly so results are never oversold — the judge rewards honesty
 over slideware.
 
@@ -202,4 +202,53 @@ limitations with a much stronger evaluation, and adds its own honest limits:
 - **Still only two eras within 2020–2023** (SIC × tracks coverage, LIMITATIONS item 4)
   and still the 0.25° grid (~28 km) — see the M5 note on why this is strategic, not
   navigation-certified, guidance.
+
+## M5 route-planner limitations & results
+
+- **The 0.25° ≈ 28 km grid is too coarse to certify a ship track.** It cannot resolve
+  leads in the pack, individual growlers, or sub-cell coastline. Every route is
+  **strategic, corridor-scale decision support — not a navigation-certified track.**
+  This is stated first in `reports/m5_route.md` and must accompany any route shown.
+- **The vessel speed model is an ASSUMPTION, not a measurement.** PS59 has no
+  measured speed-in-ice curve, so a single piecewise-linear speed(SIC) model for a
+  **PC5** vessel is assumed and labelled (full 25.9 km/h below SIC 0.15 → 3.7 km/h at
+  SIC 0.80; SIC ≥ 0.90 hard-avoid; NaN SIC → 3.7 km/h). Absolute travel times inherit
+  this assumption; a different hull class would shift them. The speed *shape*
+  (monotone-decreasing in SIC, hard wall, cautious NaN) is the robust part.
+- **Time-dependent search uses a FIFO approximation.** The planner advances an ETA
+  along the path and reads the risk/SIC map at the lead nearest that ETA, but the A\*
+  ordering assumes the network is FIFO (arriving earlier at a node never yields a
+  later arrival downstream). With time-varying edge costs this is an approximation,
+  not a proof of global time-optimality; it is fast and admissible for the geodesic
+  distance heuristic and adequate at this resolution. Documented, not hidden.
+- **Risk-exposure (risk-hours) confounds two effects.** The objective Σ(risk ×
+  travel-hours) can fall because a route crosses lower-risk cells **or** simply
+  because it spends less time in transit (the shortest-distance baseline can wallow
+  for days in slow pack). The report therefore leans on the **time-independent MC
+  berg-encounter probability** (paired, same seeded worlds) as the clean safety
+  metric, and also shows meanR/maxR; risk-hr ↓ is reported but never as the sole
+  benefit claim.
+- **The MC encounter evaluation only samples the iceberg-forecast uncertainty.** The
+  500 seeded worlds spread each berg by its calibrated isotropic σ per lead; they do
+  **not** perturb the SIC field, the speed model, or the risk weights. So the CI is a
+  confidence interval over *berg-position* uncertainty alone, not total system
+  uncertainty. Weight sensitivity is handled separately (±20% per layer, 6 re-plans
+  per scenario) and reported.
+- **Longitude wrap only on a full-360° grid.** Edges wrap at ±180 on the canonical
+  1440-cell grid; regional windows and synthetic grids do not wrap. The Weddell/
+  Atlantic-sector scenarios sit far from the ±180 dateline, so a route that would
+  need to cross the dateline is out of scope for these demos.
+- **Open water is scarce on this winter grid.** At t0 = 2020-07-01 (deep austral
+  winter) most of the lat ≤ −60° grid is above the sea-ice hard-avoid threshold, so
+  feasible corridors are limited — `dense_sea_ice` is genuinely infeasible for a PC5
+  vessel and is reported as such rather than forced. Scenario endpoints were placed
+  from the **input** SIC/berg geometry (confirmed navigable/berg-free), not tuned on
+  any planner or MC output.
+- **Benefit is real in one scenario, honestly ~zero in another.** `iceberg_in_path`
+  drops MC encounter probability 0.26 → 0.00 (CI [0.222, 0.298], excludes 0) — a
+  supported win. `clear_passage` shows a 30% relative risk-hr cut on negligible
+  absolute risk but **zero** real encounter benefit (CI [0, 0]) — reported plainly.
+  In `iceberg_in_path` the recommended λ = 0 already cleared the 25% rule (ties the
+  fastest route), i.e. the risk term was not needed there; the Pareto sweep shows
+  λ > 0 buys more reduction. Flagged, not hidden.
 

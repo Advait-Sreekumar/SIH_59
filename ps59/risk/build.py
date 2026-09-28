@@ -201,6 +201,26 @@ def _save(cfg, grid, t0, state_name, leads, weights, layer_names, risk_by_lead,
     with open(ART / "explain_examples.json", "w") as f:
         json.dump(examples, f, indent=2, default=str)
 
+    # Per-berg CV+ML forecast blobs (position + calibrated sigma) for every lead.
+    # The M5 route planner samples Monte-Carlo iceberg "worlds" from these — it is
+    # the generative model behind the encounter layer, persisted so `make route`
+    # need not re-fit the ML pipeline. Lead 0 = known origin position (sigma 0).
+    fb = []
+    for r in eval_s.itertuples():
+        Ld = int(r.lead_days)
+        if Ld not in risk_by_lead:
+            continue
+        if Ld == 0:
+            flat, flon, sig = float(r.origin_lat), float(r.origin_lon), 0.0
+        else:
+            flat, flon, sig = float(r.fc_lat), float(r.fc_lon), float(sigma_by_lead.get(Ld, 0.0))
+        fb.append({"berg_id": r.iceberg_id, "lead_days": Ld,
+                   "fc_lat": flat, "fc_lon": flon, "sigma_km": sig,
+                   "truth_lat": float(r.target_lat), "truth_lon": float(r.target_lon)})
+    with open(ART / "forecast_bergs.json", "w") as f:
+        json.dump({"t0": str(t0.date()), "safety_radius_km": cfg["safety_radius_km"],
+                   "sigma_by_lead_km": sigma_by_lead, "bergs": fb}, f, indent=2, default=str)
+
     # diagnostic PNG (EPSG:4326 quicklook; the M6 dashboard renders EPSG:3031)
     png = ART / f"risk_lead{Lrep}.png"
     try:

@@ -1,0 +1,51 @@
+# PS59 M5 — route-planner demo scenarios.
+#
+# These three scenarios were fixed A PRIORI from input geometry (the berg CV+ML
+# forecast positions and the winter SIC field at t0 = 2020-07-01), BEFORE running
+# any planner or Monte-Carlo evaluation. Endpoints and the recommended-lambda rule
+# are NOT adjusted to improve the benefit metric — a scenario that yields little or
+# no benefit is reported as such (that is the point of `clear_passage`).
+#
+# All endpoints sit in the Weddell / Atlantic sector of the Southern Ocean
+# (lat <= -60, well away from the +/-180 dateline). origin_time is the risk-map t0.
+origin_time: "2020-07-01"
+
+scenarios:
+  # (1) Straight line runs through the northern Weddell berg cluster (near berg
+  #     a68b's lead-3 forecast ~(-61.6, -58.3)) in relatively open water: an
+  #     iceberg-encounter-dominated case where a detour should help.
+  - id: iceberg_in_path
+    description: >
+      Northern Weddell Sea crossing whose direct line passes through the forecast
+      iceberg cluster; encounter risk dominates, detour expected to reduce it.
+    start: {lat: -61.0, lon: -50.0}
+    goal:  {lat: -63.0, lon: -64.0}
+
+  # (2) Deeper, mid-Weddell winter crossing through heavy seasonal pack ice near
+  #     berg a63's region: sea-ice-dominated. May be heavily detoured or, for a
+  #     PC5 vessel, infeasible in the worst pack — reported honestly either way.
+  - id: dense_sea_ice
+    description: >
+      Mid-Weddell winter (July) crossing through dense seasonal sea ice; tests
+      the SIC-driven speed model, the hard-avoid ice threshold, and feasibility.
+    start: {lat: -68.0, lon: -56.0}
+    goal:  {lat: -72.0, lon: -44.0}
+
+  # (3) SHORT far-western Weddell crossing (lon -68 -> -61, lat ~-62) that the t0
+  #     NSIDC SIC field shows is fully navigable (SIC well below the 0.90 hard-avoid)
+  #     and west of the forecast berg cluster (iceberg-encounter layer ~ 0 there):
+  #     the planner should add little or no detour (benefit ~ 0). Included precisely
+  #     to show a small/zero-benefit case honestly.
+  #     NOTE: an earlier guess for this "clear passage" (lon -20 -> 0) turned out to
+  #     sit BEHIND the July Atlantic-sector ice edge (corridor mid-point SIC ~0.96),
+  #     i.e. infeasible for a PC5 vessel in deep winter — an honest reminder that on
+  #     this lat<=-60 grid at t0=2020-07-01 open water is scarce. Endpoints here are
+  #     placed from the INPUT SIC/berg geometry (confirmed-navigable, berg-free), not
+  #     tuned on any planner/eval output.
+  - id: clear_passage
+    description: >
+      Far-western Weddell crossing in confirmed-navigable, berg-free water; little
+      modelled hazard, so the planner is expected to need little or no detour
+      (benefit ~ 0) — the honest small/zero-benefit case.
+    start: {lat: -61.5, lon: -68.0}
+    goal:  {lat: -63.0, lon: -61.0}

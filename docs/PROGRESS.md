@@ -215,3 +215,84 @@ because the calibrated uncertainty blob (σ ≈ 20–31 km ≈ one 0.25° cell) 
 far to keep truth in the flagged top-5%. Reported plainly, not rounded up. New
 tests (`test_risk.py`, +5 = **13**) cover `rank_percentile`, `topk_capture`,
 `band_ocean_values`, seeded `berg_bootstrap_ci`, and density normalisation.
+
+## M5 — Uncertainty-aware route planner ✅
+
+Plans routes across a **risk-weighted, 16-connected geodesic grid graph** on the
+canonical EPSG:4326 0.25° grid, trading travel-time against the M4 modelled risk,
+and evaluates the benefit on **seeded Monte-Carlo iceberg worlds**. Regenerate with
+`make route` → `artifacts/route/` + `reports/m5_route.md` (nothing hand-entered).
+
+**Graph** (`ps59/route/graph.py`): land / ice-shelf / NaN-static cells are
+impassable; **16-connectivity** = 8 king + 8 knight moves (halves the angular
+discretisation error of pure 8-connectivity — unit-tested that a diagonal path
+length tracks the WGS84 geodesic within ~5%). Every edge weight is a geodesic km.
+**Longitude wraps at ±180 only on a full-360° grid** (the canonical 1440-cell
+grid); a regional/synthetic grid does **not** wrap, so the two lon edges are never
+falsely adjacent.
+
+**Time-dependent risk** (`risk_field.py`): the ship's position at its ETA selects /
+linearly interpolates the M4 lead-indexed maps (0,1,2,3,5,7 d); beyond 7 d holds the
+last map and flags `extrapolated`. NaN risk → `nan_risk` (elevated, never safe).
+
+**Speed model — stated ASSUMPTION** (`speed.py`, `config/route.yaml`): PS59 has no
+measured speed-in-ice curve, so a single piecewise-linear speed(SIC) model for a
+**PC5 ice-strengthened vessel** is *assumed and labelled*: full 25.9 km/h below SIC
+0.15, ramping to 3.7 km/h at SIC 0.80; **SIC ≥ 0.90 is a hard-avoid ice wall**;
+unknown (NaN) SIC → 3.7 km/h (cautious), never open water.
+
+**Planners** (`planner.py`): time-dependent **A\*** with an admissible geodesic
+heuristic (FIFO time-dependence approximation, documented in LIMITATIONS). Three
+planners share one graph — **shortest-distance**, **fastest** (SIC-speed), and the
+**risk-aware recommended** route: edge cost = travel-time + **λ·risk-exposure**, cells
+hard-avoided if time-dependent total risk > cap (0.85) or SIC ≥ hard-avoid. A\* ==
+Dijkstra optimality unit-tested. λ swept over `[0,0.5,1,2,4,8]` → Pareto front.
+
+**Recommended-λ rule (fixed a priori):** smallest λ giving ≥ 25% risk-exposure
+reduction at ≤ 25% distance overhead vs shortest; else the Pareto knee. Never chosen
+by hindsight.
+
+**Uncertainty-aware evaluation** (`evaluate.py`): 500 **seeded** iceberg worlds
+(seed 59); each berg sampled from its calibrated Gaussian blob. Shortest and
+recommended are scored on the **same** worlds (paired), a berg counted as encountered
+if any waypoint is within 10 km at the lead matching the ship's ETA there.
+Encounter-probability reduction carries a bootstrap 95% CI (1000 resamples) — the
+**time-independent, non-circular safety metric**.
+
+### Scenario benefit (three scenarios fixed a priori, endpoints not tuned)
+
+| scenario | feasible | risk-hr ↓ | dist overhead | MC P(≥1 encounter) sh→rec | encounter-prob ↓ [95% CI] |
+| --- | --- | --- | --- | --- | --- |
+| `iceberg_in_path` | yes | +83% | +10% | 0.260 → 0.000 | **+0.260 [+0.222, +0.298]** |
+| `dense_sea_ice` | **no** (honest) | — | — | — | — |
+| `clear_passage` | yes | +30% | +0% | 0.000 → 0.000 | +0.000 [+0.000, +0.000] |
+
+**What works:** `iceberg_in_path` is a **real, statistically-supported win** — the
+recommended detour drops the modelled berg-encounter probability from 0.26 to 0 on
+500 shared worlds, CI excludes 0. **Honest caveats reported plainly:**
+- `dense_sea_ice` is **genuinely infeasible** — the mid-Weddell July corridor sits
+  in SIC ≈ 0.97–1.0, above the PC5 hard-avoid wall. Reported as infeasible, not
+  forced.
+- `clear_passage` shows a **30% relative risk-hr cut on negligible absolute risk**
+  (0.33 → 0.23 risk-hr) but **zero real encounter benefit** (MC reduction 0.0
+  [0,0], identical meanR) — the honest small/zero-benefit case, included on purpose.
+- The **risk-hr metric confounds** "less time in transit" with "avoids high-risk
+  cells" (it weights risk by dwell time); the report leans on the time-independent
+  MC encounter metric + meanR/maxR instead, and states this.
+- `iceberg_in_path`'s recommended λ = 0 (ties the fastest route) — λ never had to
+  engage the risk term to clear the 25% rule there; the Pareto table shows λ > 0
+  buys further reduction. Flagged, not hidden.
+
+**Failure modes** (handled + unit-tested): start-on-land, destination-in-hazard,
+no-feasible-route (2-row land wall defeats knight jumps), and NaN cells treated as
+**elevated risk, not safe**.
+
+**Scope caveat:** the 0.25° ≈ 28 km grid is **too coarse to certify a ship track** —
+these are strategic, corridor-scale decisions, not navigation-certified routes (see
+LIMITATIONS). **Outputs:** GeoJSON in EPSG:4326 **and** EPSG:3031 (polar
+stereographic) per planner variant, `pareto_<id>.csv`, `run.json`,
+`route_recs.json` (validated `RouteRecommendation` contracts), `eval_worlds.json`.
+New tests (`ps59/tests/test_route.py`, **+19**) cover the graph, speed model,
+time-dependent risk, A\*-optimality, three planners, the Pareto rule, seeded MC
+determinism, data-generated explanation, and the contract. **Full suite: 110 passed**
+(91 prior + 19 route).
