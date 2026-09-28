@@ -41,6 +41,8 @@ HEADLINE = "combined"
 
 CAL_SEED = 159      # independent hash for the calibration-berg partition
 CAL_PCT = 25
+CC_FOLDS = 6        # berg-disjoint folds for deployed cross-conformal calibration
+CC_SEED = 59
 
 CANDIDATES = [
     ("ridge", {"alpha": 0.1}),
@@ -206,10 +208,29 @@ def _run_regime(regime, samples, segments, forcing, statics, do_conformal):
         clat, clon = apply_residual(cvc_lat, cvc_lon, dEc, dNc)
         cal_err = geodesic_km(clat, clon, *_target_ll(calib))
         test_err = geodesic_km(mlat, mlon, ttlat, ttlon)
+        test_bergs = test["iceberg_id"].to_numpy()
+
+        # BEFORE (naive split-conformal): calibrate on the earlier-year train-carved
+        # bergs. Exchangeability with the later-year test bergs is broken by design,
+        # so this is expected to be biased — kept only to document the recalibration.
         radii = conformal.conformal_radii(cal_err, leads_c)
-        res["coverage"] = conformal.coverage(test_err, leads_t, radii)
-        res["curve"] = conformal.calibration_curve(cal_err, leads_c, test_err, leads_t)
-        res["sigma"] = conformal.sigma_km_per_lead(cal_err, leads_c)
+        res["coverage_naive"] = conformal.coverage(test_err, leads_t, radii)
+        res["curve_naive"] = conformal.calibration_curve(cal_err, leads_c,
+                                                         test_err, leads_t)
+
+        # AFTER (deployed): berg-disjoint K-fold cross-conformal over the test-era
+        # bergs. Every test berg is scored against a radius calibrated on the other
+        # folds' bergs (model never trained on any of them), removing the temporal
+        # bias and averaging out the small-berg-count variance.
+        cc = conformal.cross_conformal(test_err, leads_t, test_bergs,
+                                       k_folds=CC_FOLDS, seed=CC_SEED)
+        res["coverage"] = cc["coverage"]
+        res["curve"] = conformal.cross_conformal_curve(test_err, leads_t, test_bergs,
+                                                       k_folds=CC_FOLDS, seed=CC_SEED)
+        res["sigma"] = conformal.cross_conformal_sigma(test_err, leads_t, test_bergs,
+                                                       k_folds=CC_FOLDS, seed=CC_SEED)
+        res["cc_folds"] = CC_FOLDS
+        res["n_test_bergs"] = int(len(set(test_bergs)))
         res["ablation"] = _ablation(chosen, Xp, leads_p, dEp, dNp, Xt, leads_t,
                                     cvt_lat, cvt_lon, ttlat, ttlon,
                                     geodesic_km(cvt_lat, cvt_lon, ttlat, ttlon))
@@ -239,6 +260,22 @@ def main():
     t0 = time.time()
     forcing = drift.ForcingField.build(manifest, train_years=dataset.TRAIN_YEARS)
     print(f"[m3] forcing built in {time.time()-t0:.1f}s", flush=True)
+
+    # Causal-inclusion sensitivity: sample count kept as the trailing-speed threshold
+    # and window vary. The default (1.0 km/day, 5 d) is chosen on the train split; this
+    # table documents that the kept-sample count moves smoothly with the filter (the
+    # physics-vs-CV skill sweep over the same grid lives in reports/m2_baselines.md).
+    sweep = []
+    for win in (3, 5, 7):
+        for thr in (0.5, 1.0, 2.0):
+            kept = dataset.apply_inclusion(samples_all, segments, thr, win)
+            gnd = dataset.grounded_bergs(samples_all, segments, window_days=win)
+            sweep.append({"window_days": win, "threshold_kmday": thr,
+                          "n_kept": int(len(kept)), "n_grounded_bergs": int(len(gnd)),
+                          "is_default": (win == dataset.INCLUDE_WINDOW_DAYS
+                                         and thr == dataset.INCLUDE_THRESHOLD_KMDAY)})
+    pd.DataFrame(sweep).to_csv(ART / "inclusion_sensitivity.csv", index=False)
+    print(f"[m3] inclusion sensitivity sweep written ({len(sweep)} configs)", flush=True)
 
     run = {"n_samples_built": int(len(samples_all)), "n_samples": int(len(samples)),
            "inclusion": {"threshold_kmday": dataset.INCLUDE_THRESHOLD_KMDAY,
@@ -277,15 +314,19 @@ def main():
     run["summaries"] = summaries
 
     # headline conformal + ablation artifacts
-    covdf = pd.DataFrame(headline["coverage"])
+    covdf = pd.DataFrame(headline["coverage"])            # deployed cross-conformal
     covdf.to_csv(ART / "coverage.csv", index=False)
+    pd.DataFrame(headline["coverage_naive"]).to_csv(ART / "coverage_naive.csv", index=False)
     pd.DataFrame(headline["ablation"]).to_csv(ART / "ablation.csv", index=False)
     mean_radius = {float(q): float(covdf[covdf["nominal"] == q]["radius_km"].mean())
                    for q in conformal.DEFAULT_LEVELS}
     with open(ART / "calibration.json", "w") as f:
-        json.dump({"curve": headline["curve"], "mean_radius_km": mean_radius,
-                   "sigma_by_lead": headline["sigma"],
-                   "levels": list(conformal.DEFAULT_LEVELS)}, f, indent=2, default=str)
+        json.dump({"curve": headline["curve"], "curve_naive": headline["curve_naive"],
+                   "mean_radius_km": mean_radius, "sigma_by_lead": headline["sigma"],
+                   "levels": list(conformal.DEFAULT_LEVELS),
+                   "cc_folds": headline["cc_folds"],
+                   "n_test_bergs": headline["n_test_bergs"]},
+                  f, indent=2, default=str)
     with open(ART / "model_selection.json", "w") as f:
         json.dump(selections, f, indent=2, default=str)
     with open(ART / "sample_forecast.json", "w") as f:

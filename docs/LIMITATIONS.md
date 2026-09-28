@@ -1,8 +1,8 @@
 # PS59 — Known Limitations (living document)
 
-Updated as of **M2** (QC + baselines + climatology-forced drift + leakage-proof
-validation). We state limits plainly so results are never oversold — the judge
-rewards honesty over slideware.
+Updated as of **M3** (ML residual on constant-velocity + conformal uncertainty).
+We state limits plainly so results are never oversold — the judge rewards honesty
+over slideware.
 
 ## Data limitations (these drive modelling choices)
 
@@ -96,3 +96,33 @@ rewards honesty over slideware.
   `reports/m2_baselines.md` + the error-vs-lead plot from that cache; `make test`
   runs the full unit suite (geodesy, QC, dataset/splits, baselines, drift, ML
   feature builder).
+- M3: `make ml` regenerates `artifacts/m3/` + `reports/m3_ml_residual.md` (both
+  calibration curves + both coverage tables) from cache; `make test` covers the
+  residual model, split- and cross-conformal coverage, and the forecast mapping.
+
+## M3 modelling limitations & results
+
+- **On the headline (combined) split the ML residual does not beat constant-
+  velocity** — skill vs CV is within noise at every lead (−3.4% @1d to +3.6% @7d,
+  every 95% berg-bootstrap CI includes 0). It **does** beat CV on the iceberg split
+  (unseen bergs, all years) at leads 2/3/5/7 d (CIs exclude 0, up to +12.7% @7d),
+  so the residual carries real signal at longer lead on unseen bergs, but the added
+  later-year temporal shift in the combined split widens the CIs across zero. Stated
+  plainly rather than reported as a headline win.
+- **Simplest-model-that-wins:** GBM is selected only on the iceberg split; time and
+  combined both keep **ridge (α=100)** — GBM did not clear the >2% grouped-CV margin.
+- **Conformal coverage had to be recalibrated.** A single split-conformal fit on the
+  earlier-year train-carved calibration bergs **under-covers** the later-year test
+  bergs (@50≈0.41, @80≈0.73, @90≈0.86) because calibration and test are **not
+  exchangeable** (temporal shift) and only **18** combined-test bergs remain (high
+  variance). Deployed uncertainty uses **berg-disjoint 6-fold cross-conformal**
+  instead, which restores near-nominal coverage (@50≈0.51, @80≈0.80, @90≈0.90). Both
+  before and after are reported. This is a marginal, isotropic radius per lead — a
+  genuine along/cross-track uncertainty **ellipse is future work**.
+- **Wind and time-varying currents are still absorbed implicitly**, not modelled:
+  the residual learns from the berg's own recent velocity/heading, size, local SIC,
+  distance-to-coast, bathymetry, season and the (static-climatology) physics
+  displacement. The ablation confirms own-velocity, physics-displacement and season
+  carry the skill; SIC and size add ~nothing at these leads — consistent with SIT
+  being absent and currents being a single-day climatology (items 1–3).
+

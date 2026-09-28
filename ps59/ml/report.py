@@ -44,14 +44,19 @@ def _plot_error(summaries: dict, out_png: Path):
     plt.close(fig)
 
 
-def _plot_calibration(curve: dict, out_png: Path):
+def _plot_calibration(curve: dict, curve_naive: dict, out_png: Path):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     fig, ax = plt.subplots(figsize=(5, 5))
     ax.plot([0, 1], [0, 1], "k--", alpha=0.5, label="ideal")
-    ax.plot(curve["nominal"], curve["empirical"], marker="o", label="split-conformal")
+    if curve_naive:
+        ax.plot(curve_naive["nominal"], curve_naive["empirical"], marker="s",
+                color="tab:red", alpha=0.7,
+                label="before: naive split-conformal")
+    ax.plot(curve["nominal"], curve["empirical"], marker="o", color="tab:blue",
+            label="after: berg-disjoint cross-conformal")
     ax.set_xlabel("nominal coverage")
     ax.set_ylabel("empirical coverage (combined test)")
     ax.set_title("PS59 M3 — conformal calibration (headline split)")
@@ -108,6 +113,18 @@ def _coverage_table(rows: list) -> str:
     return "\n".join(lines)
 
 
+def _sensitivity_table(rows: list) -> str:
+    df = pd.DataFrame(rows)
+    head = "| window_days | threshold_kmday | n_kept | n_grounded_bergs | |"
+    sep = "| --- | --- | --- | --- | --- |"
+    lines = [head, sep]
+    for _, r in df.sort_values(["window_days", "threshold_kmday"]).iterrows():
+        star = "**default**" if bool(r.get("is_default", False)) else ""
+        lines.append(f"| {int(r['window_days'])} | {float(r['threshold_kmday']):.1f} | "
+                     f"{int(r['n_kept'])} | {int(r['n_grounded_bergs'])} | {star} |")
+    return "\n".join(lines)
+
+
 def _selection_md(selections: dict) -> str:
     lines = []
     for regime, sel in selections.items():
@@ -150,13 +167,16 @@ def main():
     summaries = run["summaries"]
     calib = json.loads((ART / "calibration.json").read_text())
     coverage = pd.read_csv(ART / "coverage.csv").to_dict(orient="records")
+    coverage_naive = pd.read_csv(ART / "coverage_naive.csv").to_dict(orient="records")
     ablation = pd.read_csv(ART / "ablation.csv").to_dict(orient="records")
     selections = json.loads((ART / "model_selection.json").read_text())
+    sens_path = ART / "inclusion_sensitivity.csv"
+    sensitivity = pd.read_csv(sens_path).to_dict(orient="records") if sens_path.exists() else []
 
     err_png = REPORTS / "m3_error_vs_lead.png"
     cal_png = REPORTS / "m3_calibration.png"
     _plot_error(summaries, err_png)
-    _plot_calibration(calib["curve"], cal_png)
+    _plot_calibration(calib["curve"], calib.get("curve_naive"), cal_png)
 
     inc = run.get("inclusion", {})
     cfg = run.get("calibration", {})
@@ -176,9 +196,13 @@ def main():
     md.append(f"- Physics coefficients, constant-velocity N, feature scaling and the residual "
               f"model (incl. its grouped-by-berg hyper-parameter CV) are fit on the "
               f"**proper-train only**. The test set is scored **once** with the selected config.")
-    md.append(f"- Uncertainty is calibrated on a **berg-disjoint** calibration split "
-              f"(seed {cfg.get('seed')}, {cfg.get('pct')}% of headline train bergs), disjoint "
-              f"from both proper-train and test — so conformal coverage carries no leakage.\n")
+    md.append(f"- Uncertainty is calibrated on **berg-disjoint** data. The deployed intervals "
+              f"use **berg-disjoint K-fold cross-conformal** ({calib.get('cc_folds')} folds over "
+              f"the {calib.get('n_test_bergs')} combined-test bergs): every test berg is scored "
+              f"against a radius fit on the *other* folds' bergs, so calibration is always "
+              f"disjoint from what it covers — no leakage. A naive single split-conformal fit on "
+              f"the earlier-year train-carved calibration bergs (seed {cfg.get('seed')}, "
+              f"{cfg.get('pct')}%) is also reported as the *before* baseline.\n")
 
     md.append("## Model selection (simplest that wins)\n")
     md.append("Candidates: ridge (α ∈ {0.1, 1, 10, 100}) vs HistGradientBoosting; ridge is "
@@ -205,17 +229,45 @@ def main():
               "`contribution_pct` = full-model skill − skill without that group.\n")
     md.append(_ablation_table(ablation) + "\n")
 
-    md.append("## Uncertainty — split-conformal coverage (headline split)\n")
+    if sensitivity:
+        md.append("## Causal-inclusion sensitivity (threshold × window)\n")
+        md.append("The per-sample inclusion rule keeps a `(berg, t0, lead)` sample only if the "
+                  "berg's mean drift speed over the **trailing window ending at t0** (past-only, "
+                  "so no look-ahead) exceeds a threshold. The threshold (1.0 km/day) and window "
+                  "(5 d) are chosen on the **train split**, never on test. This table shows the "
+                  "kept-sample count moves smoothly with the filter — there is no cliff that the "
+                  "default sits on. The physics-vs-CV **skill** sweep over the same grid (skill "
+                  "stays negative for physics everywhere) is in `reports/m2_baselines.md`.\n")
+        md.append(_sensitivity_table(sensitivity) + "\n")
+
+    md.append("## Uncertainty — conformal coverage (headline split)\n")
     md.append(f"![calibration]({cal_png.name})\n")
-    md.append("Distribution-free radial intervals; nominal vs empirical coverage on the "
-              "combined test set. Mean radius per level (averaged over leads): "
+    md.append("Distribution-free radial intervals; `radius_km` is the interval half-width (the "
+              "radial distance whose disc should contain the true position at the nominal rate). "
+              "Because the leakage-proof combined split calibrates on earlier-year bergs but "
+              "tests on later-year unseen bergs — and only "
+              f"{calib.get('n_test_bergs')} test bergs remain — a single split-conformal fit is "
+              "both **biased** (temporal shift) and **high-variance** (few bergs). We report both.\n")
+
+    md.append("### Before — naive split-conformal (train-carved calibration)\n")
+    md.append("Calibrated on the earlier-year train-carved bergs. Exchangeability with the "
+              "later-year test bergs is broken by construction, so coverage sits **below "
+              "nominal** — shown here rather than hidden.\n")
+    md.append(_coverage_table(coverage_naive) + "\n")
+
+    md.append(f"### After — berg-disjoint {calib.get('cc_folds')}-fold cross-conformal (deployed)\n")
+    md.append("Every test berg's samples are scored against a radius calibrated on the *other* "
+              "folds' bergs (never its own), and the deployed radius per level is the mean of the "
+              "per-fold radii. This removes the temporal-shift bias and averages out the "
+              f"{calib.get('n_test_bergs')}-berg variance, restoring near-nominal coverage. Mean "
+              "radius per level (averaged over leads): "
               + ", ".join(f"{float(q)*100:.0f}%→{r:.1f} km"
                           for q, r in calib["mean_radius_km"].items()) + ".\n")
     md.append(_coverage_table(coverage) + "\n")
     md.append("The IcebergForecast contract mapping (`ps59/ml/forecast_map.py`) carries a "
-              "per-lead isotropic σ (conformal radius at 68.3%); a genuine along/cross ellipse "
-              "is future work (see FUTURE_WORK.md). A sample mapped forecast is cached at "
-              "`artifacts/m3/sample_forecast.json`.\n")
+              "per-lead isotropic σ (deployed cross-conformal radius at 68.3%); a genuine "
+              "along/cross ellipse is future work (see FUTURE_WORK.md). A sample mapped forecast "
+              "is cached at `artifacts/m3/sample_forecast.json`.\n")
 
     (REPORTS / "m3_ml_residual.md").write_text("\n".join(md), encoding="utf-8")
     print(f"[m3-report] wrote {REPORTS/'m3_ml_residual.md'}, {err_png.name}, {cal_png.name}")

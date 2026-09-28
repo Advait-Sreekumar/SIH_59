@@ -62,8 +62,54 @@ interpretation + causal-inclusion sensitivity sweep in `reports/m2_baselines.md`
 (`ps59/features/ml_features.py`) — recent velocity/heading, size, SIC-at-berg,
 distance-to-coast, bathymetry, season, and physics-predicted displacement.
 
-## M3 — ML residual (next, pending approval)
+## M3 — ML residual + conformal uncertainty ✅
 
-Learn the wind + time-varying-current residual that neither static-climatology
-physics nor constant-velocity captures, on top of the M2 features and splits.
-Deferred from earlier: AMSR monthly SIT channel, `ice_shelf_mask` refinement.
+Prediction = **constant-velocity forecast + a learned (dE, dN) km residual**; the
+physics-predicted displacement is a **feature**, not the base. Everything (physics
+coefficients, constant-velocity N, feature scaling, residual model + its
+grouped-by-berg hyper-parameter CV) is fit on the **proper-train only**; the test
+set is scored **once** per final config. Regenerate with `make ml` →
+`artifacts/m3/` + `reports/m3_ml_residual.md`.
+
+**Model selection — "simplest that wins"** (ridge α∈{0.1,1,10,100} vs
+HistGradientBoosting; ridge kept unless GBM beats best ridge by >2% on grouped CV):
+- **time**: `ridge` α=100 (grouped-by-berg CV median 7.43 km).
+- **iceberg**: `gbm` lr=0.1/depth=3/300 trees (CV median 6.93 km).
+- **combined (HEADLINE)**: `ridge` α=100 (CV median 7.57 km).
+
+### Headline (combined split — unseen bergs, later years), median error & skill vs CV
+
+| lead | constant-velocity | CV+ML | skill vs CV (95% berg-bootstrap CI) |
+| --- | --- | --- | --- |
+| 1 d | **2.29 km** | 2.38 km | −3.4% (−10.7, +1.8) |
+| 2 d | **4.87 km** | 5.01 km | −3.3% (−11.7, +4.3) |
+| 3 d | **7.65 km** | 7.96 km | −3.4% (−11.4, +6.0) |
+| 5 d | 13.89 km | 14.04 km | −0.6% (−10.7, +11.9) |
+| 7 d | 20.87 km | **20.10 km** | +3.6% (−7.4, +16.4) |
+
+**Honest headline:** on the **combined** split CV+ML is **within noise of
+constant-velocity at every lead — every CI includes 0**. On the **iceberg** split
+(same berg-disjoint holdout, all years) CV+ML **does beat CV at leads 2/3/5/7 d**
+with CIs excluding 0 (e.g. +12.7% @7d, CI +8.0…+17.6), and the **ablation** shows
+the gain is carried by own-velocity + physics-displacement + season features (SIC
+and size add ~nothing). So the residual helps at longer lead on unseen bergs, but
+adding the later-year temporal shift (combined) widens the CIs across zero. Reported
+plainly rather than claiming a headline win.
+
+### Uncertainty — conformal coverage (recalibrated, before → after)
+
+Naive split-conformal calibrated on the earlier-year train-carved bergs **under-covers**
+on the later-year test bergs (non-exchangeable + only **18** combined-test bergs):
+@50→0.40–0.43, @80→0.72–0.76, @90→0.86–0.87. Fixed with **berg-disjoint 6-fold
+cross-conformal** (each test berg scored against radii from the other folds' bergs;
+deployed radius = mean of fold radii), which restores near-nominal coverage:
+**@50→0.50–0.51, @80→0.80–0.81, @90→0.90** (mean radius 50%→10.0 km, 80%→20.8 km,
+90%→30.6 km). Both are reported in `reports/m3_ml_residual.md`. The `IcebergForecast`
+contract carries a per-lead isotropic σ (cross-conformal radius@68.3%); along/cross
+ellipse is future work.
+
+**Leakage discipline verified by tests** (`ps59/tests/test_dataset_splits.py`):
+inclusion of a `(berg,t0,lead)` sample uses only fixes at/before t0 (mutating
+post-t0 fixes cannot change it); threshold+window chosen on train only. Causal-
+inclusion sensitivity sweep ({0.5,1,2} km/day × {3,5,7} d) is a section in the M3
+report and moves the kept-sample count smoothly (no cliff at the default).

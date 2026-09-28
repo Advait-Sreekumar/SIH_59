@@ -97,6 +97,41 @@ def test_conformal_coverage_is_near_nominal():
         assert abs(row["empirical_coverage"] - row["nominal"]) < 0.05
 
 
+def test_cross_conformal_folds_are_berg_disjoint_and_complete():
+    """K berg-folds must partition the bergs: disjoint and covering every berg once."""
+    bergs = np.array([f"b{i}" for i in range(20)])
+    folds = conformal._berg_folds(bergs, k_folds=6, seed=59)
+    union = set().union(*folds)
+    assert union == set(bergs)                      # every berg assigned
+    assert sum(len(f) for f in folds) == len(set(bergs))  # no berg in two folds
+
+
+def test_cross_conformal_near_nominal_on_exchangeable_multi_berg():
+    """On exchangeable, berg-structured data the out-of-fold cross-conformal
+    coverage is ~nominal even though each berg is calibrated on the others."""
+    rng = np.random.default_rng(59)
+    n_bergs, per = 24, 250
+    bergs = np.repeat([f"b{i}" for i in range(n_bergs)], per)
+    leads = np.ones(n_bergs * per, int)
+    err = rng.exponential(scale=4.0, size=n_bergs * per)  # exchangeable across bergs
+    cc = conformal.cross_conformal(err, leads, bergs, levels=(0.5, 0.8, 0.9),
+                                   k_folds=6, seed=59)
+    for row in cc["coverage"]:
+        assert abs(row["empirical_coverage"] - row["nominal"]) < 0.05
+        assert row["radius_km"] > 0
+
+
+def test_cross_conformal_deployed_radius_monotone_in_level():
+    rng = np.random.default_rng(59)
+    bergs = np.repeat([f"b{i}" for i in range(18)], 200)
+    leads = np.ones(18 * 200, int)
+    err = rng.exponential(scale=5.0, size=18 * 200)
+    cc = conformal.cross_conformal(err, leads, bergs, levels=(0.5, 0.8, 0.9),
+                                   k_folds=6, seed=59)
+    r = cc["radii"][1]
+    assert r[0.5] <= r[0.8] <= r[0.9]
+
+
 def test_to_forecast_maps_sigma_and_sorts_leads():
     t0 = datetime(2022, 1, 1, tzinfo=timezone.utc)
     per_lead = [  # deliberately out of order
