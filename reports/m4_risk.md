@@ -41,3 +41,125 @@ Leakage-free: the map is built from held-out bergs' out-of-sample forecasts; we 
 - Pooled matched-AUC = **0.911** (95% berg-bootstrap CI [0.847, 0.986]), n=55 points over 5 held-out bergs → the risk map **discriminates** true iceberg positions from latitude-matched control cells (pooled AUC CI lies above 0.5).
 
 Interpretation: AUC > 0.5 means the map concentrates risk where icebergs truly are, beyond what latitude alone explains. Because the map is built from the same bergs' forecasts, this measures the forecast + calibrated-uncertainty rasterization jointly; it is **not** a claim that the map predicts unseen bergs' locations from scratch (that needs a berg-density climatology — see FUTURE_WORK.md).
+
+## Hardening — multi-origin, later-year hold-out, and fair comparators
+
+The single-origin hindcast above rests on one t0 in a train year. This section (`make harden` → `artifacts/risk/harden.json`) re-runs the identical scoring over **many origins** (evenly sub-sampled ≤40/era, real daily NSIDC SIC per (origin, lead) so lead 7 is **not** clamped) across two eras, and adds two fair comparator risk maps scored the same way:
+
+- **persistence-risk** — the encounter layer rasterized from each berg's **last-known position** (blob spread by the same σ, no forecast drift), then combined with the identical sea-ice and static layers.
+- **berg-density climatology** — smoothed historical occupancy of **train** bergs per austral season (never sees a test berg), normalised to [0, 1].
+
+Two harder metrics accompany matched-AUC: **rank-percentile** (fraction of the whole latitude band's ocean cells the truth cell outranks — thousands of cells, not 20 draws) and **top-k% capture** (is the truth cell inside the riskiest k% of band ocean area?). Every CI resamples **icebergs**; a lead with fewer than 5 scored bergs is marked *insufficient* rather than shown with a tight CI.
+
+### Era `earlier_2020_2021` — berg-disjoint hold-out (iceberg split); NOT later-year
+
+- Regime **iceberg**, origin years [2020, 2021], **40 origins**, chosen model `gbm` {'learning_rate': 0.1, 'max_depth': 3, 'max_iter': 300, 'l2': 0.0}. 20/36 test bergs scored on-grid, 933 points. Cross-conformal σ/lead (km): 1d→3.8, 2d→7.7, 3d→11.5, 5d→20.2, 7d→28.6.
+
+**Matched AUC** (truth vs 20 latitude-matched controls):
+
+| lead | n bergs | n pts | CV+ML | persistence | density-clim |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 20 | 190 | 0.964 [0.939, 0.986] | 0.937 [0.903, 0.967] | 0.844 [0.778, 0.903] |
+| 2 | 20 | 187 | 0.960 [0.937, 0.984] | 0.919 [0.866, 0.965] | 0.844 [0.779, 0.904] |
+| 3 | 19 | 186 | 0.901 [0.853, 0.949] | 0.843 [0.762, 0.913] | 0.852 [0.794, 0.909] |
+| 5 | 19 | 185 | 0.847 [0.787, 0.904] | 0.823 [0.742, 0.894] | 0.835 [0.762, 0.906] |
+| 7 | 19 | 185 | 0.823 [0.756, 0.888] | 0.801 [0.709, 0.885] | 0.835 [0.768, 0.901] |
+| all | 20 | 933 | 0.900 [0.863, 0.938] | 0.865 [0.797, 0.923] | 0.842 [0.776, 0.904] |
+
+**Rank-percentile** (0.5 = chance, 1.0 = riskiest in latitude band):
+
+| lead | n bergs | n pts | CV+ML | persistence | density-clim |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 20 | 190 | 0.965 [0.938, 0.988] | 0.940 [0.905, 0.969] | 0.844 [0.784, 0.902] |
+| 2 | 20 | 187 | 0.959 [0.937, 0.982] | 0.918 [0.870, 0.963] | 0.845 [0.780, 0.905] |
+| 3 | 19 | 186 | 0.908 [0.865, 0.952] | 0.849 [0.767, 0.919] | 0.851 [0.792, 0.911] |
+| 5 | 19 | 185 | 0.847 [0.784, 0.906] | 0.822 [0.736, 0.897] | 0.838 [0.764, 0.903] |
+| 7 | 19 | 185 | 0.820 [0.751, 0.883] | 0.797 [0.706, 0.881] | 0.836 [0.764, 0.903] |
+| all | 20 | 933 | 0.900 [0.864, 0.937] | 0.866 [0.798, 0.924] | 0.843 [0.777, 0.904] |
+
+**Top-k% area-capture** (fraction of scored truth cells inside the riskiest k% of band ocean; CV+ML / persistence / density):
+
+_top-5%_
+
+| lead | n bergs | n pts | CV+ML | persistence | density-clim |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 20 | 190 | 0.853 [0.786, 0.915] | 0.784 [0.705, 0.868] | 0.505 [0.373, 0.684] |
+| 2 | 20 | 187 | 0.818 [0.737, 0.891] | 0.706 [0.576, 0.833] | 0.476 [0.348, 0.648] |
+| 3 | 19 | 186 | 0.624 [0.491, 0.752] | 0.543 [0.402, 0.698] | 0.495 [0.363, 0.649] |
+| 5 | 19 | 185 | 0.449 [0.308, 0.600] | 0.443 [0.291, 0.600] | 0.503 [0.368, 0.665] |
+| 7 | 19 | 185 | 0.346 [0.220, 0.481] | 0.368 [0.233, 0.513] | 0.497 [0.356, 0.663] |
+| all | 20 | 933 | 0.620 [0.531, 0.715] | 0.570 [0.458, 0.689] | 0.495 [0.366, 0.672] |
+
+_top-10%_
+
+| lead | n bergs | n pts | CV+ML | persistence | density-clim |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 20 | 190 | 0.895 [0.845, 0.945] | 0.832 [0.766, 0.902] | 0.663 [0.531, 0.812] |
+| 2 | 20 | 187 | 0.888 [0.830, 0.952] | 0.786 [0.680, 0.891] | 0.668 [0.535, 0.818] |
+| 3 | 19 | 186 | 0.737 [0.616, 0.854] | 0.661 [0.522, 0.808] | 0.677 [0.552, 0.825] |
+| 5 | 19 | 185 | 0.568 [0.407, 0.716] | 0.541 [0.369, 0.710] | 0.676 [0.551, 0.810] |
+| 7 | 19 | 185 | 0.503 [0.351, 0.652] | 0.481 [0.318, 0.650] | 0.676 [0.558, 0.804] |
+| all | 20 | 933 | 0.719 [0.627, 0.813] | 0.661 [0.539, 0.785] | 0.672 [0.542, 0.821] |
+
+- Pooled CV+ML matched-AUC = **0.900** [0.863, 0.938] over 20 held-out bergs (933 points).
+  - vs **persistence-risk** (0.865 [0.797, 0.923]): CV+ML is **within noise** of it (CIs overlap).
+  - vs **berg-density climatology** (0.842 [0.776, 0.904]): CV+ML is **within noise** of it (CIs overlap).
+  - CV+ML clears **both** comparators at leads: **none**.
+
+### Era `later_2022_2023` — berg-disjoint AND later-year (combined split); model trained on earlier-year berg-disjoint train only
+
+- Regime **combined**, origin years [2022, 2023], **40 origins**, chosen model `ridge` {'alpha': 100.0}. 13/18 test bergs scored on-grid, 1192 points. Cross-conformal σ/lead (km): 1d→3.9, 2d→7.9, 3d→12.1, 5d→21.3, 7d→30.7.
+
+**Matched AUC** (truth vs 20 latitude-matched controls):
+
+| lead | n bergs | n pts | CV+ML | persistence | density-clim |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 13 | 240 | 0.956 [0.933, 0.977] | 0.921 [0.871, 0.964] | 0.714 [0.640, 0.797] |
+| 2 | 13 | 238 | 0.925 [0.898, 0.951] | 0.894 [0.840, 0.941] | 0.717 [0.650, 0.795] |
+| 3 | 13 | 238 | 0.877 [0.838, 0.916] | 0.828 [0.763, 0.888] | 0.724 [0.655, 0.799] |
+| 5 | 13 | 238 | 0.770 [0.711, 0.834] | 0.753 [0.685, 0.824] | 0.723 [0.661, 0.795] |
+| 7 | 13 | 238 | 0.724 [0.662, 0.793] | 0.717 [0.654, 0.785] | 0.725 [0.660, 0.800] |
+| all | 13 | 1192 | 0.851 [0.810, 0.891] | 0.823 [0.765, 0.876] | 0.720 [0.655, 0.797] |
+
+**Rank-percentile** (0.5 = chance, 1.0 = riskiest in latitude band):
+
+| lead | n bergs | n pts | CV+ML | persistence | density-clim |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 13 | 240 | 0.956 [0.934, 0.976] | 0.922 [0.878, 0.963] | 0.717 [0.645, 0.798] |
+| 2 | 13 | 238 | 0.925 [0.897, 0.952] | 0.891 [0.835, 0.940] | 0.717 [0.647, 0.796] |
+| 3 | 13 | 238 | 0.873 [0.834, 0.912] | 0.829 [0.769, 0.886] | 0.721 [0.654, 0.797] |
+| 5 | 13 | 238 | 0.758 [0.701, 0.820] | 0.744 [0.678, 0.812] | 0.722 [0.658, 0.794] |
+| 7 | 13 | 238 | 0.723 [0.658, 0.796] | 0.715 [0.649, 0.787] | 0.723 [0.660, 0.799] |
+| all | 13 | 1192 | 0.847 [0.807, 0.888] | 0.820 [0.764, 0.874] | 0.720 [0.653, 0.797] |
+
+**Top-k% area-capture** (fraction of scored truth cells inside the riskiest k% of band ocean; CV+ML / persistence / density):
+
+_top-5%_
+
+| lead | n bergs | n pts | CV+ML | persistence | density-clim |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 13 | 240 | 0.838 [0.756, 0.911] | 0.787 [0.686, 0.877] | 0.354 [0.216, 0.522] |
+| 2 | 13 | 238 | 0.714 [0.636, 0.790] | 0.681 [0.542, 0.796] | 0.357 [0.223, 0.526] |
+| 3 | 13 | 238 | 0.496 [0.374, 0.629] | 0.429 [0.297, 0.575] | 0.349 [0.216, 0.516] |
+| 5 | 13 | 238 | 0.239 [0.131, 0.380] | 0.235 [0.123, 0.398] | 0.340 [0.202, 0.506] |
+| 7 | 13 | 238 | 0.193 [0.090, 0.333] | 0.193 [0.093, 0.333] | 0.324 [0.186, 0.500] |
+| all | 13 | 1192 | 0.497 [0.404, 0.601] | 0.466 [0.356, 0.578] | 0.345 [0.210, 0.513] |
+
+_top-10%_
+
+| lead | n bergs | n pts | CV+ML | persistence | density-clim |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 13 | 240 | 0.875 [0.810, 0.934] | 0.821 [0.721, 0.908] | 0.512 [0.348, 0.709] |
+| 2 | 13 | 238 | 0.811 [0.726, 0.896] | 0.735 [0.587, 0.865] | 0.525 [0.362, 0.716] |
+| 3 | 13 | 238 | 0.613 [0.502, 0.753] | 0.559 [0.403, 0.735] | 0.517 [0.359, 0.704] |
+| 5 | 13 | 238 | 0.366 [0.242, 0.528] | 0.349 [0.211, 0.530] | 0.508 [0.347, 0.702] |
+| 7 | 13 | 238 | 0.303 [0.162, 0.484] | 0.303 [0.166, 0.478] | 0.504 [0.348, 0.701] |
+| all | 13 | 1192 | 0.594 [0.495, 0.709] | 0.554 [0.428, 0.690] | 0.513 [0.352, 0.707] |
+
+- Pooled CV+ML matched-AUC = **0.851** [0.810, 0.891] over 13 held-out bergs (1192 points).
+  - vs **persistence-risk** (0.823 [0.765, 0.876]): CV+ML is **within noise** of it (CIs overlap).
+  - vs **berg-density climatology** (0.720 [0.655, 0.797]): CV+ML **beats** it (CV+ML CI lies above the comparator mean).
+  - CV+ML clears **both** comparators at leads: **none**.
+
+
+**How strongly the final claim is framed:** the claim leans only on the `later_2022_2023` era (berg-disjoint **and** later-year, model trained on earlier-year berg-disjoint train only). Where CV+ML merely ties a comparator, or a lead is *insufficient*, that is stated rather than rounded up.

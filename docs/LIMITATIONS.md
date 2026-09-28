@@ -101,8 +101,11 @@ over slideware.
   residual model, split- and cross-conformal coverage, and the forecast mapping.
 - M4: `make risk` regenerates `artifacts/risk/` (risk_maps.npz, hindcast.csv,
   explain_examples.json, run.json, plot) + `reports/m4_risk.md` from the cached
-  State and raw tracks; `make test` covers the risk layers, seeded determinism,
-  combination, `explain()` traceability and the `RiskMap` contract.
+  State and raw tracks; `make harden` regenerates `artifacts/risk/harden.json` (the
+  multi-origin, later-year, comparator hindcast) and the hardening section of
+  `reports/m4_risk.md`; `make test` covers the risk layers, seeded determinism,
+  combination, `explain()` traceability, the `RiskMap` contract, and the hardening
+  metrics.
 
 ## M3 modelling limitations & results
 
@@ -163,4 +166,40 @@ over slideware.
 - **Lead 0 is the operational known-position map**, not hindcast-scored: at lead 0
   the "forecast" is the berg's own current fix, so scoring risk at truth would be
   circular. It is provided for display only.
+
+## M4 hardening — multi-origin, later-year hold-out & fair comparators
+
+The single-origin caveats above describe the **base** `make risk` hindcast. `make
+harden` supersedes the "single origin / one train year / lead-7 clamped / 5 bergs"
+limitations with a much stronger evaluation, and adds its own honest limits:
+
+- **The single-origin limitation is lifted.** The hardened hindcast runs over **40
+  evenly sub-sampled origins per era** (not one t0), fetching **real daily NSIDC SIC
+  per (origin, lead)** so **lead 7 is no longer clamped**. Sample size rises from 5
+  bergs / 55 points to **20 bergs / 933 points** (earlier era) and **13 bergs / 1192
+  points** (later era).
+- **The hold-out is now also later-year.** The `later_2022_2023` row is berg-disjoint
+  **AND** later-year (combined split), with the model trained on **earlier-year
+  berg-disjoint train bergs only** — the final claim leans only on this row. The
+  `earlier_2020_2021` row remains berg-disjoint but not later-year and is labelled so.
+- **CV+ML beats static climatology but only ties the persistence baseline.** On the
+  later-year hold-out CV+ML's pooled matched-AUC (**0.851** [0.810, 0.891]) is
+  **disjoint-CI above the berg-density climatology** (0.720 [0.655, 0.797]) and beats
+  it at leads 1/2/3 d, but is **within noise of persistence-risk** (0.823 [0.765,
+  0.876]) at every lead — point estimates higher, CIs overlapping. We do **not** claim
+  CV+ML beats persistence; at these leads and this grid it does not, and the report
+  says so.
+- **At long lead the map's flagged area is too diffuse.** On the strict top-5%/10%
+  area-capture metric, CV+ML (and persistence) **fall below the density climatology at
+  leads 5–7 d**, because the calibrated uncertainty blob (σ ≈ 20–31 km) is ≈ one 0.25°
+  cell wide — the flagged top-5% ocean area can no longer keep the truth cell. This is
+  a genuine weakness of the current resolution/uncertainty combination, reported, not
+  hidden.
+- **Comparators are leakage-clean.** Persistence-risk uses only last-known positions
+  (no forecast); berg-density climatology is built from **train** bergs' fixes only
+  and never sees a test berg. Both are scored with the identical AUC + berg-level
+  bootstrap and the same latitude-matched controls.
+- **Still only two eras within 2020–2023** (SIC × tracks coverage, LIMITATIONS item 4)
+  and still the 0.25° grid (~28 km) — see the M5 note on why this is strategic, not
+  navigation-certified, guidance.
 

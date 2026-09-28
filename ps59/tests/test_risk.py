@@ -12,6 +12,7 @@ from ps59.contracts.risk import RiskMap
 from ps59.contracts.state import GridSpec
 from ps59.risk import layers as L
 from ps59.risk import combine as C
+from ps59.risk import hindcast as H
 
 
 # --------------------------- layer functions ------------------------------- #
@@ -118,3 +119,72 @@ def test_riskmap_contract_validates_and_shapes():
     with pytest.raises(Exception):                  # total_risk must be 2-D
         RiskMap(time=datetime(2020, 7, 1), total_risk=np.zeros((3,)),
                 layers={}, weights={})
+
+
+# -------------- hardening metrics (multi-origin M4 driver) ----------------- #
+def test_rank_percentile_chance_and_extremes():
+    band = np.arange(0.0, 1.0, 0.1)                  # 10 distinct values
+    # a value above all of them -> 1.0; below all -> 0.0
+    assert H.rank_percentile(2.0, band) == pytest.approx(1.0)
+    assert H.rank_percentile(-1.0, band) == pytest.approx(0.0)
+    # the median-ish value ranks near chance; ties count as 0.5
+    mid = H.rank_percentile(0.5, band)               # 5 below, 1 equal (0.5), 4 above
+    assert 0.4 < mid < 0.6
+    assert np.isnan(H.rank_percentile(0.5, np.array([])))
+
+
+def test_topk_capture_flags_top_fraction_only():
+    band = np.linspace(0.0, 1.0, 101)                # 0.00 .. 1.00
+    assert H.topk_capture(0.999, band, 0.05) == 1.0  # in the top 5%
+    assert H.topk_capture(0.90, band, 0.05) == 0.0   # 0.90 is below the 95th pct
+    assert H.topk_capture(0.96, band, 0.10) == 1.0   # in the top 10%
+    assert np.isnan(H.topk_capture(0.5, np.array([]), 0.1))
+
+
+def test_band_ocean_values_respects_land_and_halfwidth():
+    grid = GridSpec()
+    risk = np.arange(grid.n_lat * grid.n_lon, dtype=float).reshape(grid.shape)
+    land = np.zeros(grid.shape, dtype=np.int8)
+    land[:, 0] = 1                                    # column 0 is land everywhere
+    ocean_cols = H.ocean_cols_by_row(land)
+    j0 = 60
+    vals = H.band_ocean_values(risk, grid, ocean_cols, j0, 0.0)   # only row j0
+    assert vals.shape[0] == grid.n_lon - 1           # land column excluded
+    # widening the band pulls in neighbouring rows -> more values
+    wider = H.band_ocean_values(risk, grid, ocean_cols, j0, 0.5)
+    assert wider.shape[0] > vals.shape[0]
+
+
+def test_berg_bootstrap_ci_is_seeded_and_drops_nans():
+    vals = [1.0, 1.0, 0.0, 0.0, np.nan, 0.5, 0.5]
+    bergs = ["a", "a", "b", "b", "c", "c", "c"]       # nan dropped, 3 distinct bergs
+    m1, lo1, hi1, nb1 = H.berg_bootstrap_ci(vals, bergs, n_boot=500, seed=59)
+    m2, lo2, hi2, nb2 = H.berg_bootstrap_ci(vals, bergs, n_boot=500, seed=59)
+    assert (m1, lo1, hi1, nb1) == (m2, lo2, hi2, nb2)   # deterministic under seed
+    assert nb1 == 3                                     # nan point's berg still present via other pts
+    assert lo1 <= m1 <= hi1
+    m_e, lo_e, hi_e, nb_e = H.berg_bootstrap_ci([], [], n_boot=10)
+    assert nb_e == 0 and np.isnan(m_e)
+
+
+def test_density_by_season_is_normalised_and_land_zero():
+    from ps59.risk.harden import _density_by_season
+    import pandas as pd
+    grid = GridSpec()
+    land = np.zeros(grid.shape, dtype=np.int8)
+    land[:, 0] = 1                                       # land column
+    # one train berg with a handful of summer (DJF) fixes near -65, 0
+    train = pd.DataFrame({"iceberg_id": ["b1"]})
+    times = pd.to_datetime(["2020-01-05", "2020-01-06", "2020-01-07"])
+    segments = {"s0": {"iceberg_id": "b1",
+                       "lat": np.array([-65.0, -65.1, -64.9]),
+                       "lon": np.array([0.0, 0.1, -0.1]),
+                       "time": times}}
+    dens = _density_by_season(train, segments, grid, land)
+    assert set(dens) == {"DJF", "MAM", "JJA", "SON"}
+    for s, d in dens.items():
+        assert d.shape == grid.shape
+        assert d.min() >= 0.0 and d.max() <= 1.0
+        assert np.all(d[:, 0] == 0.0)                   # land forced to 0
+    assert dens["DJF"].max() > 0.0                      # summer fixes produced density
+    assert dens["JJA"].max() == 0.0                     # no winter fixes -> empty field

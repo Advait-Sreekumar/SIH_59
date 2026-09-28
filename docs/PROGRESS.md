@@ -169,3 +169,49 @@ lead 0 is the operational known-position map and is not hindcast-scored (it woul
 circular). Tests (`ps59/tests/test_risk.py`, 8) cover layer functions, seeded
 determinism, clipped weighted-sum + dominant + confidence, `explain()`
 reconstruction, and contract validity. Full suite: **86 passed**.
+
+### M4 hardening — multi-origin, later-year hold-out, fair comparators
+
+`make harden` (= `python -m ps59.risk.harden` → `artifacts/risk/harden.json`, then
+regenerates the hardening section of `reports/m4_risk.md`) re-runs the identical
+leakage-free scoring over **40 evenly sub-sampled origins per era** (not one t0),
+with **real daily NSIDC SIC per (origin, lead)** so lead 7 is no longer clamped, and
+reports two eras as separate rows:
+
+- **earlier_2020_2021** — berg-disjoint hold-out (iceberg split), **NOT** later-year;
+  40 origins, 20/36 test bergs on-grid, 933 points.
+- **later_2022_2023** — berg-disjoint **AND** later-year (combined split), model
+  trained on earlier-year berg-disjoint train only; 40 origins, 13/18 test bergs
+  on-grid, 1192 points. **The final claim leans only on this row.**
+
+Two **fair comparator** risk maps are scored identically (same AUC, same berg-level
+bootstrap CIs): (1) **persistence-risk** — encounter layer from each berg's
+last-known position (blob spread only, no forecast drift); (2) **berg-density
+climatology** — smoothed historical train-berg occupancy per austral season (never
+sees a test berg). Two harder metrics accompany matched-AUC: **rank-percentile**
+(vs the whole latitude band, ~thousands of cells) and **top-k% area-capture** (k =
+5%, 10%). Leads with < 5 scored bergs are marked *insufficient*.
+
+#### Pooled matched-AUC (95% berg-bootstrap CI) — the honest headline
+
+| era | CV+ML | persistence-risk | berg-density clim | n bergs / points |
+| --- | --- | --- | --- | --- |
+| earlier_2020_2021 | **0.900** [0.863, 0.938] | 0.865 [0.797, 0.923] | 0.842 [0.776, 0.904] | 20 / 933 |
+| **later_2022_2023** | **0.851** [0.810, 0.891] | 0.823 [0.765, 0.876] | 0.720 [0.655, 0.797] | 13 / 1192 |
+
+**What works (stated only as strongly as the later-year row supports):** on the
+harder **berg-disjoint AND later-year** hold-out the CV+ML risk map **beats the
+berg-density climatology** (pooled AUC 0.851 vs 0.720, CIs disjoint) and does so by a
+wide margin at short lead (1 d: 0.956 vs 0.714; beats density at leads 1/2/3 d). Its
+pooled AUC CI lies well above 0.5 across **40 origins and 13 bergs** — far more
+evidence than the original single-origin, 5-berg result. **What doesn't:** CV+ML is
+**within noise of the persistence-risk baseline** at every lead on matched-AUC and
+rank-percentile (point estimates consistently higher, e.g. 0.851 vs 0.823 pooled, but
+every CI overlaps) — persistence-risk is strong because at short lead the forecast is
+close to the last-known position. On the strict **top-5%/10% area-capture** metric
+CV+ML's edge over persistence is real at leads 1–3 d but **both fall below density
+climatology at leads 5–7 d** (later era top-5%: CV+ML 0.19–0.24 vs density 0.32–0.34),
+because the calibrated uncertainty blob (σ ≈ 20–31 km ≈ one 0.25° cell) spreads too
+far to keep truth in the flagged top-5%. Reported plainly, not rounded up. New
+tests (`test_risk.py`, +5 = **13**) cover `rank_percentile`, `topk_capture`,
+`band_ocean_values`, seeded `berg_bootstrap_ci`, and density normalisation.

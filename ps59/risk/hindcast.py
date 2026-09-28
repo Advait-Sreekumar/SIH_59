@@ -116,3 +116,82 @@ def hindcast_discrimination(risk_by_lead: Dict[int, np.ndarray], grid: GridSpec,
     pooled = _boot_ci(scored); pooled["lead"] = "all"
     rows.append(pooled)
     return rows
+
+
+# --------------------------------------------------------------------------- #
+# Harder, harder-to-game metrics + generic berg bootstrap (used by the M4      #
+# multi-origin hardening driver; a matched AUC of 1.0 on a handful of bergs is #
+# easy to attack, so we add a rank-percentile and a top-k% area-capture metric #
+# and always bootstrap over icebergs, never points).                          #
+# --------------------------------------------------------------------------- #
+def ocean_cols_by_row(land_mask: np.ndarray) -> Dict[int, np.ndarray]:
+    """Public wrapper: {row -> ocean column indices} (see ``_ocean_cols_by_row``)."""
+    return _ocean_cols_by_row(np.asarray(land_mask))
+
+
+def cell_of(lat: float, lon: float, grid: GridSpec):
+    """Public wrapper for the canonical (lat, lon) -> (j, i) cell mapping."""
+    return _cell_of(lat, lon, grid)
+
+
+def band_ocean_values(risk: np.ndarray, grid: GridSpec,
+                      ocean_cols: Dict[int, np.ndarray], j_truth: int,
+                      lat_halfwidth_deg: float) -> np.ndarray:
+    """All ocean-cell risk values within +/- lat_halfwidth of the truth row.
+
+    This is the reference population against which a truth cell's risk is ranked
+    (latitude-matched, so latitude alone cannot explain a high rank).
+    """
+    dj = int(round(lat_halfwidth_deg / grid.step))
+    risk = np.asarray(risk)
+    parts = []
+    for j in range(max(0, j_truth - dj), min(grid.n_lat, j_truth + dj + 1)):
+        cols = ocean_cols.get(j)
+        if cols is not None and len(cols):
+            parts.append(risk[j, cols])
+    return np.concatenate(parts) if parts else np.array([])
+
+
+def rank_percentile(r_truth: float, band_values: np.ndarray) -> float:
+    """Fraction of latitude-band ocean cells the truth cell outranks (0.5 for
+    ties). 0.5 = chance; 1.0 = the truth cell is the single riskiest in its band.
+    Harder to saturate than a 20-control AUC because it ranks against the whole
+    band (~thousands of cells), not 20 draws.
+    """
+    b = np.asarray(band_values, float)
+    if b.size == 0:
+        return float("nan")
+    return float((np.sum(b < r_truth) + 0.5 * np.sum(b == r_truth)) / b.size)
+
+
+def topk_capture(r_truth: float, band_values: np.ndarray, k_frac: float) -> float:
+    """1.0 if the truth cell is inside the top ``k_frac`` fraction of the
+    latitude band's ocean cells by risk, else 0.0 (a precision/recall-style
+    'does the flagged area capture the berg?' check; ``k_frac`` is the flagged
+    ocean-area fraction)."""
+    b = np.asarray(band_values, float)
+    if b.size == 0:
+        return float("nan")
+    thr = float(np.quantile(b, 1.0 - k_frac))
+    return float(r_truth >= thr)
+
+
+def berg_bootstrap_ci(vals, bergs, n_boot: int = 1000, seed: int = 59):
+    """Mean of ``vals`` with a 95% CI from resampling ICEBERGS (not points), since
+    a berg's points are correlated. Returns (mean, lo, hi, n_bergs). NaNs dropped.
+    """
+    vals = np.asarray(vals, float)
+    bergs = np.asarray(bergs)
+    ok = np.isfinite(vals)
+    vals, bergs = vals[ok], bergs[ok]
+    if len(vals) == 0:
+        return float("nan"), float("nan"), float("nan"), 0
+    ub = sorted(set(bergs.tolist()))
+    by = {b: vals[bergs == b] for b in ub}
+    rng = np.random.default_rng(seed)
+    boots = np.empty(n_boot)
+    for t in range(n_boot):
+        pick = rng.integers(0, len(ub), len(ub))
+        boots[t] = np.concatenate([by[ub[i]] for i in pick]).mean()
+    lo, hi = np.percentile(boots, [2.5, 97.5])
+    return float(vals.mean()), float(lo), float(hi), len(ub)

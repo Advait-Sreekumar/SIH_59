@@ -4,7 +4,7 @@
 
 PYTHON ?= python
 
-.PHONY: help install state build-state train-physics eval ml risk route demo test clean
+.PHONY: help install state build-state train-physics eval ml risk harden route demo test clean
 
 help:
 	@echo "PS59 targets:"
@@ -38,6 +38,9 @@ ml:
 
 risk:
 	$(PYTHON) -m ps59.risk.build
+
+harden:
+	$(PYTHON) -m ps59.risk.harden
 
 route:
 	$(PYTHON) -m ps59.route.demo_scenarios

@@ -61,11 +61,133 @@ def _explain_md(examples: list) -> str:
     return "\n".join(lines)
 
 
+_VAR_LABEL = {"cvml": "CV+ML", "persistence": "persistence",
+              "density_climatology": "density-clim"}
+_METRIC_LABEL = {"auc": "matched AUC", "rank_pct": "rank-percentile",
+                 "top5": "top-5% capture", "top10": "top-10% capture"}
+
+
+def _hrow(rows, era, variant, lead, metric):
+    for r in rows:
+        if (r["era"] == era and r["variant"] == variant
+                and str(r["lead"]) == str(lead) and r["metric"] == metric):
+            return r
+    return None
+
+
+def _hcell(r):
+    """Format one metric cell: mean [CI], or mean (insufficient) when < min bergs."""
+    if r is None:
+        return "-"
+    if r.get("insufficient") or not np.isfinite(r.get("lo", np.nan)):
+        return f"{r['mean']:.3f} (insuff, n_bergs={r['n_bergs']})"
+    return f"{r['mean']:.3f} [{r['lo']:.3f}, {r['hi']:.3f}]"
+
+
+def _harden_metric_table(rows, era, metric, leads):
+    """One table for a metric: rows are leads (+pooled), columns the 3 variants."""
+    head = ("| lead | n bergs | n pts | CV+ML | persistence | density-clim |")
+    sep = "| --- | --- | --- | --- | --- | --- |"
+    out = [head, sep]
+    for lead in [*leads, "all"]:
+        base = _hrow(rows, era, "cvml", lead, metric)
+        nb = base["n_bergs"] if base else 0
+        npts = base["n_points"] if base else 0
+        lead_s = "all" if lead == "all" else str(int(lead))
+        cells = [_hcell(_hrow(rows, era, v, lead, metric))
+                 for v in ("cvml", "persistence", "density_climatology")]
+        out.append(f"| {lead_s} | {nb} | {npts} | " + " | ".join(cells) + " |")
+    return "\n".join(out)
+
+
+def _harden_verdict(rows, era):
+    """Does CV+ML beat both comparators on pooled matched-AUC? State it plainly."""
+    cv = _hrow(rows, era, "cvml", "all", "auc")
+    pe = _hrow(rows, era, "persistence", "all", "auc")
+    de = _hrow(rows, era, "density_climatology", "all", "auc")
+    if cv is None or cv.get("insufficient") or not np.isfinite(cv.get("lo", np.nan)):
+        return "- Pooled CV+ML matched-AUC is **insufficiently sampled** to claim a verdict."
+    def _beats(a, b):  # a's CI strictly above b's mean AND a-mean above b's CI hi
+        return (np.isfinite(b.get("lo", np.nan)) and a["lo"] > b["hi"])
+    parts = [f"- Pooled CV+ML matched-AUC = **{cv['mean']:.3f}** "
+             f"[{cv['lo']:.3f}, {cv['hi']:.3f}] over {cv['n_bergs']} held-out bergs "
+             f"({cv['n_points']} points)."]
+    for label, comp in (("persistence-risk", pe), ("berg-density climatology", de)):
+        if comp is None or not np.isfinite(comp.get("lo", np.nan)):
+            parts.append(f"  - vs **{label}**: comparator insufficiently sampled.")
+            continue
+        if _beats(cv, comp):
+            rel = "**beats** it (CV+ML CI lies above the comparator mean)"
+        elif comp["lo"] > cv["hi"]:
+            rel = "**loses** to it (comparator CI lies above CV+ML) — reported plainly"
+        else:
+            rel = "is **within noise** of it (CIs overlap)"
+        parts.append(f"  - vs **{label}** ({comp['mean']:.3f} "
+                     f"[{comp['lo']:.3f}, {comp['hi']:.3f}]): CV+ML {rel}.")
+    # per-lead leads where CV+ML clears both comparators
+    leads = sorted({r["lead"] for r in rows if r["era"] == era and r["variant"] == "cvml"
+                    and r["lead"] != "all"}, key=lambda x: int(x))
+    wins = []
+    for lead in leads:
+        c = _hrow(rows, era, "cvml", lead, "auc")
+        p = _hrow(rows, era, "persistence", lead, "auc")
+        d = _hrow(rows, era, "density_climatology", lead, "auc")
+        if c and not c.get("insufficient") and _beats(c, p) and _beats(c, d):
+            wins.append(str(int(lead)))
+    parts.append("  - CV+ML clears **both** comparators at leads: "
+                 + (", ".join(f"{w} d" for w in wins) if wins else "**none**") + ".")
+    return "\n".join(parts)
+
+
+def _harden_section(rows, eras_meta, cfg_knobs):
+    md = ["## Hardening — multi-origin, later-year hold-out, and fair comparators\n"]
+    md.append("The single-origin hindcast above rests on one t0 in a train year. This section "
+              "(`make harden` → `artifacts/risk/harden.json`) re-runs the identical scoring over "
+              f"**many origins** (evenly sub-sampled ≤{cfg_knobs['max_origins_per_era']}/era, real "
+              "daily NSIDC SIC per (origin, lead) so lead 7 is **not** clamped) across two eras, and "
+              "adds two fair comparator risk maps scored the same way:\n")
+    md.append("- **persistence-risk** — the encounter layer rasterized from each berg's "
+              "**last-known position** (blob spread by the same σ, no forecast drift), then combined "
+              "with the identical sea-ice and static layers.")
+    md.append("- **berg-density climatology** — smoothed historical occupancy of **train** bergs "
+              "per austral season (never sees a test berg), normalised to [0, 1].\n")
+    md.append("Two harder metrics accompany matched-AUC: **rank-percentile** (fraction of the whole "
+              "latitude band's ocean cells the truth cell outranks — thousands of cells, not 20 "
+              "draws) and **top-k% capture** (is the truth cell inside the riskiest k% of band "
+              "ocean area?). Every CI resamples **icebergs**; a lead with fewer than "
+              f"{cfg_knobs['min_bergs_for_ci']} scored bergs is marked *insufficient* rather than "
+              "shown with a tight CI.\n")
+    for era, meta in eras_meta.items():
+        leads = sorted({r["lead"] for r in rows if r["era"] == era and r["variant"] == "cvml"
+                        and r["lead"] != "all"}, key=lambda x: int(x))
+        md.append(f"### Era `{era}` — {meta['note']}\n")
+        md.append(f"- Regime **{meta['regime']}**, origin years {meta['years']}, "
+                  f"**{meta['n_origins']} origins**, chosen model "
+                  f"`{meta['chosen_model']['model_type']}` {meta['chosen_model']['params']}. "
+                  f"{meta['n_bergs_scored']}/{meta['n_test_bergs_total']} test bergs scored on-grid, "
+                  f"{meta['n_points_scored']} points. Cross-conformal σ/lead (km): "
+                  + ", ".join(f"{k}d→{v:.1f}" for k, v in meta['sigma_by_lead_km'].items()) + ".\n")
+        md.append("**Matched AUC** (truth vs 20 latitude-matched controls):\n")
+        md.append(_harden_metric_table(rows, era, "auc", leads) + "\n")
+        md.append("**Rank-percentile** (0.5 = chance, 1.0 = riskiest in latitude band):\n")
+        md.append(_harden_metric_table(rows, era, "rank_pct", leads) + "\n")
+        md.append("**Top-k% area-capture** (fraction of scored truth cells inside the riskiest "
+                  "k% of band ocean; CV+ML / persistence / density):\n")
+        md.append("_top-5%_\n\n" + _harden_metric_table(rows, era, "top5", leads) + "\n")
+        md.append("_top-10%_\n\n" + _harden_metric_table(rows, era, "top10", leads) + "\n")
+        md.append(_harden_verdict(rows, era) + "\n")
+    return "\n".join(md)
+
+
 def main():
     REPORTS.mkdir(parents=True, exist_ok=True)
     run = json.loads((ART / "run.json").read_text())
     hind = pd.read_csv(ART / "hindcast.csv").to_dict(orient="records")
     examples = json.loads((ART / "explain_examples.json").read_text())
+    harden = None
+    hpath = ART / "harden.json"
+    if hpath.exists():
+        harden = json.loads(hpath.read_text())
 
     w = run["weights"]; sig = run["sigma_by_lead_km"]
     md = []
@@ -131,6 +253,14 @@ def main():
               "forecasts, this measures the forecast + calibrated-uncertainty rasterization "
               "jointly; it is **not** a claim that the map predicts unseen bergs' locations from "
               "scratch (that needs a berg-density climatology — see FUTURE_WORK.md).\n")
+
+    if harden is not None:
+        md.append(_harden_section(harden["metrics_rows"], harden["eras"],
+                                  harden["config"]) + "\n")
+        md.append("**How strongly the final claim is framed:** the claim leans only on the "
+                  "`later_2022_2023` era (berg-disjoint **and** later-year, model trained on "
+                  "earlier-year berg-disjoint train only). Where CV+ML merely ties a comparator, "
+                  "or a lead is *insufficient*, that is stated rather than rounded up.\n")
 
     (REPORTS / "m4_risk.md").write_text("\n".join(md), encoding="utf-8")
     print(f"[m4-report] wrote {REPORTS/'m4_risk.md'}")
