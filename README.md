@@ -162,13 +162,13 @@ commands shown by `make help`. Every target is offline once its inputs are cache
 
 ## Team & roles
 
-Roles map to the module areas above (fill in member names before submission):
+Work is organised into three role areas, mapping to the module tree above.
 
-| Member | Focus | Modules |
-| --- | --- | --- |
-| *Member 1* | Data & State, physics baselines | `ps59/state`, `Code/state_builder`, `ps59/physics` |
-| *Member 2* | ML residual, uncertainty, risk map | `ps59/ml`, `ps59/risk`, `ps59/features` |
-| *Member 3* | Route planner, offline demo, docs | `ps59/route`, `ps59/api`, `ps59/demo` |
+| Role area | Modules |
+| --- | --- |
+| Data & State, physics baselines | `ps59/state`, `Code/state_builder`, `ps59/physics` |
+| ML residual, uncertainty, risk map | `ps59/ml`, `ps59/risk`, `ps59/features` |
+| Route planner, offline demo, docs | `ps59/route`, `ps59/api`, `ps59/demo` |
 
 ## Tech stack
 

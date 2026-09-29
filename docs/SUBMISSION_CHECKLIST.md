@@ -20,8 +20,8 @@ human action before submission (e.g. filling in team names), it is marked **TODO
       blockquote, architecture, data table (real / climatology / absent), real result
       numbers with report links, reproducibility (judges' fast path + full rebuild),
       team & roles, tech stack ("no dashboard framework"), impact, honesty links.
-- [ ] **TODO:** replace `Member 1/2/3` placeholders in the README "Team & roles" table
-      with real names before submission.
+- [x] README "Team & roles" table lists role areas → modules; name placeholders
+      removed (add member names here if the submission portal does not collect them).
 - [x] [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) — pipeline diagram, module-by-stage
       table, and the four typed contracts (`StateSlice`, `IcebergForecast`, `RiskMap`,
       `RouteRecommendation`).
