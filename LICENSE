@@ -1,0 +1,33 @@
+MIT License
+
+Copyright (c) 2026 PS59 Team (Smart India Hackathon, Problem Statement 59)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+NOTE ON DATA. This MIT license covers the PS59 *source code and documentation*
+only. The input datasets (BYU/NIC Antarctic Iceberg Database; NOAA/NSIDC sea-ice
+concentration CDR; Copernicus Marine GLORYS12 and OSTIA; BEDMAP3/BAS) are NOT
+included in this repository and are NOT relicensed here — each remains under its
+own provider's terms and must be obtained from its source (see README and
+docs/data_inventory.md). The committed demo bundle (demo_bundle/) contains only
+lossy, quantised, derived model outputs for offline visualisation, not the source
+datasets; it is regenerable from cached artifacts via
+`python -m ps59.demo.build_bundle`.

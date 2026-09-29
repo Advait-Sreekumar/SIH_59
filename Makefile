@@ -4,22 +4,33 @@
 
 PYTHON ?= python
 
-.PHONY: help install state build-state train-physics eval ml risk harden route demo test clean
+.PHONY: help setup install bundle state build-state train-physics eval ml risk harden route demo test clean
 
 help:
 	@echo "PS59 targets:"
-	@echo "  make install        - editable install with dev deps"
+	@echo "  make setup          - editable install with dev + dashboard deps (judges' entry)"
+	@echo "  make install        - editable install with dev deps only"
 	@echo "  make build-state    - build canonical State from real data/ -> artifacts/state/"
 	@echo "  make train-physics  - fit physics drift baseline + hold-out eval"
 	@echo "  make eval           - regenerate validation report (reports/)"
 	@echo "  make ml             - train ML residual + uncertainty"
 	@echo "  make risk           - build risk map artifact"
+	@echo "  make harden         - multi-origin later-year hindcast + comparators"
 	@echo "  make route          - run route planner on demo scenarios"
-	@echo "  make demo           - OFFLINE end-to-end demo from cached artifacts (<30s)"
+	@echo "  make bundle         - (re)build the offline demo bundle -> demo_bundle/"
+	@echo "  make demo           - OFFLINE end-to-end demo from the committed bundle (<30s)"
 	@echo "  make test           - run test suite"
+
+# Judges' entry point: dev tooling + the dashboard extra needed by `make demo`.
+setup:
+	$(PYTHON) -m pip install -e ".[dev,dashboard]"
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
+
+# Rebuild the committed offline bundle from cached artifacts (regenerable, 1.57 MB).
+bundle:
+	$(PYTHON) -m ps59.demo.build_bundle
 
 # Build the canonical State on real data (default demo window; override DAYS/START/END).
 build-state:

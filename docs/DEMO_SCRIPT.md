@@ -4,6 +4,10 @@
 **Setup:** one terminal, one browser. **No network required** — the demo runs
 air-gapped from a cached bundle.
 
+**Timing tally (walkthrough = ~4.5 min):** §1 frame 30 s · §2 layers 60 s ·
+§3 uncertainty 30 s · §4 route 60 s · §5 honesty 45 s · §6 close 15 s = **4:00**,
+plus ~30 s slack. Q&A is untimed and comes after.
+
 Persistent footer, always on screen: *"Strategic advice on a 0.25° grid, not
 certified navigation."* Say this out loud once; it frames every claim.
 
@@ -159,6 +163,30 @@ vendored. `test_no_external_urls.py` fails the build if any external URL appears
 **Q. How long to start from a clean tree?**
 Bundle builds in ~3 s from cached artifacts, server ready in **~3.6 s cold /
 ~0.6 s cached** — measured, both under the 30 s target.
+
+**Q. (Hard) Why does CV+ML only *tie* persistence-risk on AUC, when it clearly beats
+the density climatology?**
+Because persistence-risk is a *strong* baseline, not a weak one: it rasterises each
+berg's **last-known position** and spreads it by the *same* calibrated σ per lead. At
+short lead the true berg is still close to where it was, so "sit on the last fix" is
+almost as good as forecasting the drift — the two maps overlap heavily, and their
+berg-bootstrapped CIs overlap at every lead (pooled 0.851 vs 0.823). Density
+climatology, by contrast, is season-average occupancy that never sees the actual berg,
+so it *is* clearly beaten (0.720, disjoint CI). We report CV+ML's point estimate as
+consistently higher than persistence but **decline to call it a win**, because the CIs
+say we can't distinguish them on this metric with 13 held-out bergs.
+
+**Q. (Hard) Why do your top-5% area-capture numbers get *worse than* density
+climatology at long lead (5–7 d)?**
+Top-5% capture asks: is the truth cell inside the riskiest **5% of the whole latitude
+band's ocean area**? Our encounter blob is spread by the calibrated cross-conformal σ,
+which at 5–7 d is **≈ 20–31 km ≈ one full 0.25° grid cell**. That honest uncertainty
+smears a single berg's probability mass across many cells, so the *peak* risk per cell
+drops and the truth cell often sits just outside the top-5% cut — later-era top-5%
+falls to ~0.19–0.24 for both CV+ML and persistence, below density's flat ~0.32–0.34.
+Density wins here precisely because it is diffuse *everywhere* and never has to
+concentrate. The fix is a berg-density prior blended with the forecast (FUTURE_WORK);
+we show the number rather than hide a metric where a simpler comparator wins.
 
 ---
 

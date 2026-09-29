@@ -9,8 +9,12 @@ sample_state.nc
 reports/**/*.png
 reports/**/*.npz
 
-# Offline demo bundle — regenerated from artifacts by `python -m ps59.demo.build_bundle`
-demo_bundle/
+# NOTE: demo_bundle/ is intentionally COMMITTED (1.57 MB of lossy, derived model
+# outputs) so `make demo` runs from a clean clone with no raw data. Regenerate it
+# with `make bundle` (== python -m ps59.demo.build_bundle).
+
+# Local agent / editor state (never part of the submission)
+.claude/
 
 # Python
 __pycache__/

@@ -3,6 +3,8 @@
 Antarctic Iceberg Trajectory & Navigation Decision-Support System.
 Milestone-by-milestone status. Numbers here are regenerated from code, never
 hand-edited (`make train-physics` → `artifacts/m2/`, `make eval` → `reports/`).
+A one-paragraph honest summary of every milestone report, with links, is in
+[`reports/SUMMARY.md`](../reports/SUMMARY.md).
 
 ## M1 — Foundation + real-data State ✅ (approved)
 
@@ -331,7 +333,8 @@ No dashboard framework (no Streamlit/Gradio/Dash/Panel/NiceGUI — none, not eve
 **Compact offline bundle** (`ps59/demo/build_bundle.py` → `demo_bundle/`,
 gitignored/regenerable): grids quantised to **uint8** (0..1 → 0..254, NaN → 255
 sentinel; dominant-layer index +1 with 0="none") and **downsampled stride 2**
-(1440 → 720 lon display), base64-packed into 12 JSON files. **Total 1.57 MB**
+(1440 → 720 lon display), base64-packed into **13 JSON files** (7 top-level incl.
+`manifest.json` + 6 per-lead risk grids). **Total 1.57 MB**
 (target < 50 MB). Build fails if it exceeds 50 MB. Everything the UI shows is
 decoded from these **real cached outputs** — no hand-entered demo values.
 
