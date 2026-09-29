@@ -9,6 +9,9 @@ sample_state.nc
 reports/**/*.png
 reports/**/*.npz
 
+# Offline demo bundle — regenerated from artifacts by `python -m ps59.demo.build_bundle`
+demo_bundle/
+
 # Python
 __pycache__/
 *.py[cod]

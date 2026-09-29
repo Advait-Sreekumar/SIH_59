@@ -21,7 +21,7 @@ below under `data/`, then run:
 make install                       # == python -m pip install -e ".[dev]"
 
 # 2. Verify the environment (offline; regenerates synthetic fixtures itself)
-make test                          # full suite, currently 75 tests
+make test                          # full suite, currently 127 tests
 
 # 3. Build artifacts from the real data in data/ (each caches under artifacts/)
 make build-state                   # canonical State  -> artifacts/state/
@@ -37,6 +37,19 @@ make demo                          # == python -m ps59.demo --offline
 On Windows, run these through Git Bash / `make`, or use the equivalent
 `python -m …` commands shown by `make help`. Every build target is offline once
 its artifacts are cached; `make demo` never touches the network.
+
+### Offline demo (M6) — FastAPI + custom EPSG:3031 front end
+
+`make demo` builds a compact bundle (`demo_bundle/`, **1.57 MB**, regenerable and
+git-ignored) from the cached artifacts, then serves a hand-written FastAPI backend
++ **fully-vendored** HTML/JS polar-map UI on `http://127.0.0.1:8059/`. **No
+dashboard framework** (no Streamlit/Gradio/Dash), **no CDN / online tiles / web
+fonts** — a test (`test_no_external_urls.py`) fails the build if any external URL
+appears. Everything the UI shows is decoded from **real cached model outputs**;
+nothing is hand-entered. Server ready in **~3.6 s cold / ~0.6 s cached** (measured,
+< 30 s target); usable at 1280×720 with no scrolling. Walkthrough + Q&A:
+[`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md); fallback screenshots in
+[`docs/demo_screens/`](docs/demo_screens/).
 
 ### Datasets to place in `data/`
 

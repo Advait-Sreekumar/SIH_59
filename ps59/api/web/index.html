@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PS59 — Antarctic Iceberg Navigation Decision Support</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand">
+      <span class="logo">PS59</span>
+      <span class="subtitle">Antarctic Iceberg Trajectory &amp; Navigation Decision Support</span>
+    </div>
+    <div id="badges" class="badges">
+      <span class="badge" id="badge-t0">t0 —</span>
+      <span class="badge" id="badge-model">model —</span>
+      <span class="badge" id="badge-seed">seed 59</span>
+      <span class="badge warn" id="badge-scope">0.25&deg; grid · strategic only</span>
+    </div>
+  </header>
+
+  <main id="layout">
+    <aside id="sidebar">
+      <section class="panel">
+        <h2>Scenario</h2>
+        <select id="scenario-select" aria-label="Scenario"></select>
+        <p id="scenario-desc" class="muted"></p>
+        <p id="scenario-status" class="status"></p>
+      </section>
+
+      <section class="panel">
+        <h2>Forecast lead</h2>
+        <input type="range" id="lead-slider" min="0" max="5" step="1" value="3" aria-label="Forecast lead" />
+        <div id="lead-label" class="lead-label">+3 days</div>
+      </section>
+
+      <section class="panel">
+        <h2>Layers</h2>
+        <label><input type="checkbox" id="tog-coastline" checked /> Coastline / land</label>
+        <label><input type="checkbox" id="tog-sic" /> Sea-ice concentration</label>
+        <label><input type="checkbox" id="tog-risk" checked /> Navigation risk</label>
+        <label><input type="checkbox" id="tog-confidence" /> Confidence</label>
+        <label><input type="checkbox" id="tog-bergs" checked /> Iceberg forecasts (&sigma; cones)</label>
+        <label><input type="checkbox" id="tog-routes" checked /> Routes (shortest / recommended)</label>
+      </section>
+
+      <section class="panel" id="why-panel">
+        <h2>Why this route</h2>
+        <p id="why-text" class="muted">Select a scenario.</p>
+      </section>
+    </aside>
+
+    <div id="map-wrap">
+      <canvas id="map"></canvas>
+      <div id="overlay-state" class="overlay hidden"></div>
+      <div id="legend" class="legend"></div>
+    </div>
+
+    <aside id="metrics-panel">
+      <section class="panel">
+        <h2>Benefit — headline <span class="tag">time-independent</span></h2>
+        <table id="headline-table" class="metrics"></table>
+      </section>
+      <section class="panel">
+        <h2>Objective <span class="tag secondary">risk-hours (caveated)</span></h2>
+        <table id="secondary-table" class="metrics"></table>
+        <p id="metrics-caveat" class="muted tiny"></p>
+      </section>
+    </aside>
+  </main>
+
+  <footer id="footer">
+    <span id="footer-text">Strategic advice on a 0.25&deg; grid, not certified navigation.</span>
+    <span id="provenance-text" class="muted"></span>
+  </footer>
+
+  <script src="proj3031.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

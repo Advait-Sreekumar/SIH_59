@@ -1,6 +1,6 @@
 # PS59 — Known Limitations (living document)
 
-Updated as of **M5** (uncertainty-aware route planner).
+Updated as of **M6** (FastAPI backend + offline EPSG:3031 front end).
 We state limits plainly so results are never oversold — the judge rewards honesty
 over slideware.
 
@@ -275,4 +275,39 @@ limitations with a much stronger evaluation, and adds its own honest limits:
   the risk term was not needed there; the Pareto sweep shows λ > 0 buys more
   reduction. Flagged, not hidden. The four legs are **illustrative** operational
   corridors in the Weddell/Atlantic sector, **not logged real voyages**.
+
+## M6 offline demo (backend + front end) limitations
+
+- **The UI displays only cached model outputs — nothing is computed at request
+  time.** The FastAPI backend reads a pre-built bundle into RAM and never trains,
+  re-plans, or fetches. So a number shown is exactly the artifact that `make ml /
+  risk / harden / route` produced; if an artifact is stale, the UI is stale. It is a
+  **viewer**, not a live model server, by design (offline + fast + auditable).
+- **The bundle is lossy for transport, not for the science.** Grids are quantised to
+  **uint8** (256 levels; NaN → a 255 sentinel) and **downsampled stride 2** (720 lon
+  display cells) to hit **1.57 MB**. This is a **display** compression: the reports
+  and contracts (`reports/*`, `artifacts/*`) keep full float precision, and any
+  headline metric is read from the JSON payload, not re-derived from the quantised
+  raster. The rasters are for the map picture; the tables are exact.
+- **The polar map is a from-scratch EPSG:3031 implementation, not a GIS library.**
+  `proj3031.js` is a closed-form WGS84 polar-stereographic forward transform
+  (true-scale 71°S). It is deliberately minimal (no datum grid-shift, no reverse
+  transform, no reprojection of raster pixels — grid cells are drawn as projected
+  quads). This keeps the demo offline and the bundle tiny, but it is **not** a
+  survey-grade projection and must not be read to sub-cell accuracy — consistent with
+  the 0.25° strategic-grid caveat.
+- **Grid cells are drawn as filled quads and get thin near the pole.** At high
+  latitude the 0.25° lon cells converge, so the per-cell quad rasterisation can leave
+  faint radial seams toward the pole. This is a **rendering artifact of the display
+  raster**, not a data gap, and does not affect any reported metric. A proper
+  triangulated fill is cosmetic future work.
+- **Offline is enforced, but only for shipped web assets.** `test_no_external_urls.py`
+  fails if any `.html/.js/.css/.json/.svg` under `ps59/api/web/` references a
+  non-localhost URL. It guarantees the *front end* pulls nothing from the network; it
+  does not (and need not) sandbox the Python process, which already makes no outbound
+  calls at request time and binds `127.0.0.1` only.
+- **`webbrowser.open()` and `uvicorn` are the only "serving" pieces.** On a headless
+  or locked-down projector the browser may not auto-open; the fallback is the static
+  `docs/demo_screens/*.jpg` captures (map canvas per key state). The server itself
+  still runs offline on `127.0.0.1:8059`.
 

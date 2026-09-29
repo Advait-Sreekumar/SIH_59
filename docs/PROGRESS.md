@@ -320,3 +320,60 @@ New tests (`ps59/tests/test_route.py`, **+20**) cover the graph, speed model,
 **vessel-class selection/fallback**, time-dependent risk, A\*-optimality, three
 planners, the Pareto rule, seeded MC determinism, data-generated explanation, and
 the contract. **Full suite: 111 passed** (91 prior + 20 route).
+
+## M6 — FastAPI backend + custom offline front end ✅
+
+A **self-contained, air-gapped decision-support UI** over the cached model outputs.
+No dashboard framework (no Streamlit/Gradio/Dash/Panel/NiceGUI — none, not even in
+`pyproject.toml`): a hand-written FastAPI backend + plain HTML/JS front end with
+**every asset vendored**. Run with `make demo` (= `python -m ps59.demo --offline`).
+
+**Compact offline bundle** (`ps59/demo/build_bundle.py` → `demo_bundle/`,
+gitignored/regenerable): grids quantised to **uint8** (0..1 → 0..254, NaN → 255
+sentinel; dominant-layer index +1 with 0="none") and **downsampled stride 2**
+(1440 → 720 lon display), base64-packed into 12 JSON files. **Total 1.57 MB**
+(target < 50 MB). Build fails if it exceeds 50 MB. Everything the UI shows is
+decoded from these **real cached outputs** — no hand-entered demo values.
+
+**Backend** (`ps59/api/app.py`, `bundle.py`): `create_app()` serves contract-shaped
+JSON/GeoJSON — `/health`, `/provenance`, `/scenarios`, `/scenarios/{id}`,
+`/state/layers`, `/coastline`, `/risk/{lead}`, `/forecasts[?lead=]`, `/routes/{id}`,
+`/metrics/{id}`, `/explain/{id}` — plus the static front end. It **reads only the
+cached bundle into RAM** (`@lru_cache`), never touches `data/`, never trains or
+fetches at request time, and **binds `127.0.0.1` only** (the demo entrypoint refuses
+a non-loopback host). Missing bundle → **HTTP 503** with a build hint, not a crash;
+unknown scenario/lead → **404**. Headline metrics are the M5 **time-independent**
+ones (MC P(≥1 encounter), expected encounters, mean/max cell risk, added
+time/distance); risk-hours stays a caveated secondary block.
+
+**Front end** (`ps59/api/web/`, all vendored): a single `<canvas>` polar map via a
+**directly-implemented EPSG:3031** transform (`proj3031.js` — closed-form WGS84 polar
+stereographic, true-scale 71°S). *Why polar stereographic, and why hand-rolled:* the
+AOI encircles the pole (Mercator would tear/blow up the scale), and implementing the
+one projection every layer shares avoids vendoring a map library — keeping the demo
+**offline and the bundle tiny**. Features: locally-rendered coastline/land/ice-shelf,
+layer toggles (SIC / risk / confidence / bergs-with-σ-rings / routes), a **forecast
+time slider** over leads 0/1/2/3/5/7 d, a scenario selector (**infeasible → clear
+message, not an error**), a **"Why this route"** panel + headline/secondary metrics
+tables, provenance/seed/t0/model **badges**, the persistent footer *"strategic advice
+on a 0.25° grid, not certified navigation"*, and loading/empty/error states. Verified
+**usable at 1280×720 with no scrolling** (document height == viewport height).
+
+**Offline guarantee, enforced by a test:** `test_no_external_urls.py` scans every
+shipped `.html/.js/.css/.json/.svg` and **fails** if any references a non-localhost
+`http(s)` origin (with positive/negative regex guards). No CDN, online tiles, or web
+fonts — the OS system font stack only.
+
+**Measured cold start** (`--no-serve` timing): bundle build **3.0 s**, server ready
+**3.6 s cold / 0.6 s cached** — both well under the 30 s target.
+
+**Verification (live, in-browser):** all four scenarios exercised — `iceberg_in_path`
+renders risk + bergs + shortest/recommended routes; `dense_sea_ice` (PC5) shows the
+infeasible overlay message (not an error); `dense_sea_ice_icebreaker` becomes
+feasible; the lead slider redraws bergs/σ across 0→7 d. Fallback screenshots saved to
+`docs/demo_screens/`; a 3–5 min walkthrough + Q&A in `docs/DEMO_SCRIPT.md`.
+
+New tests: `ps59/tests/test_api.py` (**14** — every endpoint, its contract shape, its
+error path, and the missing-bundle 503, over a freshly-built bundle via `TestClient`,
+no sockets) and `ps59/tests/test_no_external_urls.py` (**2**). **Full suite: 127
+passed** (111 prior + 16 M6), 2 benign library warnings.

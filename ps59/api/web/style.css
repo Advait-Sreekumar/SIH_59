@@ -1,0 +1,75 @@
+/* PS59 offline UI — dark polar theme, fits 1280x720 without scrolling.
+   All fonts are the OS system stack (no external/webfont); no external assets. */
+:root {
+  --bg: #0b1220; --panel: #131c2e; --panel2: #0f1626; --ink: #e8eef8;
+  --muted: #8ea3c0; --line: #263450; --accent: #4fd1c5; --warn: #f6ad55;
+  --risk: #ff5a4d; --route-sh: #7f9cf5; --route-rc: #48bb78; --berg: #ffd479;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--ink); overflow: hidden;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  display: grid; grid-template-rows: 46px 1fr 26px; height: 100vh;
+}
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
+     color: var(--muted); margin: 0 0 8px; }
+
+#topbar { display: flex; align-items: center; justify-content: space-between;
+  padding: 0 14px; background: var(--panel2); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.logo { font-weight: 700; color: var(--accent); font-size: 18px; letter-spacing: .06em; }
+.subtitle { color: var(--muted); font-size: 12px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.badges { display: flex; gap: 6px; flex-shrink: 0; }
+.badge { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 2px 9px; font-size: 11px; color: var(--muted); }
+.badge.warn { color: var(--warn); border-color: #5a4420; }
+
+#layout { display: grid; grid-template-columns: 300px 1fr 320px;
+  grid-template-rows: minmax(0, 1fr); min-height: 0; }
+#sidebar, #metrics-panel { background: var(--panel2); overflow-y: auto; min-height: 0;
+  padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+#sidebar { border-right: 1px solid var(--line); }
+#metrics-panel { border-left: 1px solid var(--line); }
+.panel { background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px; }
+
+select, input[type=range] { width: 100%; }
+select { background: var(--panel2); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px; }
+label { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+.muted { color: var(--muted); } .tiny { font-size: 11px; }
+.status { font-weight: 600; } .status.ok { color: var(--route-rc); }
+.status.bad { color: var(--warn); }
+.lead-label { text-align: center; font-weight: 600; margin-top: 6px; color: var(--accent); }
+.tag { font-size: 10px; background: #1c3a36; color: var(--accent); border-radius: 8px;
+  padding: 1px 6px; text-transform: none; letter-spacing: 0; }
+.tag.secondary { background: #3a2f1c; color: var(--warn); }
+
+#map-wrap { position: relative; min-width: 0; min-height: 0; overflow: hidden; background:
+  radial-gradient(circle at 50% 45%, #0e1830 0%, #070c16 70%); }
+#map { width: 100%; height: 100%; display: block; }
+.overlay { position: absolute; inset: 0; display: flex; align-items: center;
+  justify-content: center; text-align: center; background: rgba(7,12,22,.78);
+  color: var(--muted); font-size: 15px; padding: 40px; }
+.overlay.hidden { display: none; }
+.overlay .big { color: var(--ink); font-size: 18px; font-weight: 600;
+  display: block; margin-bottom: 8px; }
+.legend { position: absolute; left: 12px; bottom: 12px; background: rgba(15,22,38,.85);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 11px;
+  color: var(--muted); max-width: 240px; }
+.legend .row { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+.legend .sw { width: 22px; height: 10px; border-radius: 2px; display: inline-block; }
+
+table.metrics { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.metrics td, table.metrics th { padding: 3px 5px; border-bottom: 1px solid var(--line);
+  text-align: right; }
+table.metrics td:first-child, table.metrics th:first-child { text-align: left; color: var(--muted); }
+table.metrics .win { color: var(--route-rc); font-weight: 600; }
+table.metrics .cost { color: var(--warn); }
+
+#footer { display: flex; align-items: center; justify-content: space-between;
+  padding: 0 14px; background: var(--panel2); border-top: 1px solid var(--line);
+  font-size: 11px; color: var(--warn); }
+#footer .muted { color: var(--muted); font-size: 10px; }
