@@ -7,7 +7,8 @@ const S = {                    // app state
   leads: [0, 1, 2, 3, 5, 7], leadIdx: 3, scenarioId: null,
   grid: null, coastline: null, scenarios: [], weights: {}, layerNames: [],
   riskCache: {}, routes: null, bergs: [], metrics: null, prov: null,
-  bounds: null, view: null, waypoints: null, pickingDestination: false,
+  bounds: null, view: null, waypoints: null, pickMode: null, dragPin: null,
+  suppressClick: false,
 };
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x)) ? "—" : Number(x).toFixed(d);
@@ -117,6 +118,7 @@ function draw() {
   }
   if ($("tog-bergs").checked) drawBergs(ctx);
   if ($("tog-routes").checked) drawRoutes(ctx);
+  drawPins(ctx);
   drawLegend();
 }
 function drawBergs(ctx) {
@@ -147,6 +149,16 @@ function drawRoutes(ctx) {
     const ep = project(rt.coordinates[rt.coordinates.length - 1][1],
                        rt.coordinates[rt.coordinates.length - 1][0]);
     ctx.beginPath(); ctx.arc(ep.x, ep.y, 3.5, 0, 2 * Math.PI); ctx.fillStyle = color; ctx.fill();
+  }
+}
+function drawPins(ctx) {
+  for (const pt of pinPoints()) {
+    const p = project(pt.lat, pt.lon);
+    ctx.beginPath(); ctx.arc(p.x, p.y, 5.5, 0, 2 * Math.PI);
+    ctx.fillStyle = pt.key === "start" ? "#4fd1c5" : "#e8eef8"; ctx.fill();
+    ctx.strokeStyle = "rgba(7,12,22,.9)"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = "rgba(7,12,22,.9)";
+    ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, 2 * Math.PI); ctx.fill();
   }
 }
 function drawLegend() {
@@ -273,17 +285,117 @@ function useBrowserLocation() {
     setVoyageValidation(validatePoint(coordFromFields("start"), "Detected position") || "Detected position is within the modeled grid.", !validatePoint(coordFromFields("start"), "Detected position"));
   }, () => { $("location-message").textContent = "Location permission was denied or unavailable. Enter the starting position manually."; }, { enableHighAccuracy: false, timeout: 10000 });
 }
-function pickDestination(event) {
-  if (!S.pickingDestination || !S.view || !S.bounds) return;
+// ---- map interaction: pick start/destination, drag pins, hover tooltips -----
+function setPickMode(mode) {
+  S.pickMode = S.pickMode === mode ? null : mode;
+  $("map").style.cursor = S.pickMode ? "crosshair" : "";
+  setVoyageValidation(S.pickMode
+    ? `Click the map to set the ${mode === "start" ? "starting position" : "destination"}.` : "", S.pickMode);
+}
+function onMapClick(event) {
+  if (S.suppressClick) { S.suppressClick = false; return; }
+  if (!S.pickMode || !S.view || !S.bounds) return;
+  const mode = S.pickMode;
   const rect = $("map").getBoundingClientRect();
   const p = unproject(event.clientX - rect.left, event.clientY - rect.top);
-  S.pickingDestination = false;
-  setField("goal-lat", p.lat); setField("goal-lon", p.lon);
-  const warn = validatePoint(p, "Destination");
+  S.pickMode = null; $("map").style.cursor = "";
+  const prefix = mode === "start" ? "start" : "goal";
+  const label = mode === "start" ? "Starting position" : "Destination";
+  setField(`${prefix}-lat`, p.lat); setField(`${prefix}-lon`, p.lon);
+  const warn = validatePoint(p, label);
   setVoyageValidation(warn ? `${warn} Planning will snap to the nearest navigable water.`
-                           : "Destination picked on map — compute the route.", !warn);
+                           : `${label} picked on map — compute the route.`, !warn);
+  hideTooltip(); draw();
+}
+function pinPoints() {
+  const pts = [];
+  for (const key of ["start", "goal"]) {
+    const c = coordFromFields(key);
+    if (Number.isFinite(c.lat) && Number.isFinite(c.lon) && c.lat >= -90 && c.lat <= -60 &&
+        c.lon >= -180 && c.lon <= 180) pts.push({ key, ...c });
+  }
+  return pts;
+}
+function pinAt(px, py) {
+  for (const pt of pinPoints()) {
+    const p = project(pt.lat, pt.lon);
+    if (Math.hypot(p.x - px, p.y - py) <= 12) return pt.key;
+  }
+  return null;
+}
+function onMapMouseDown(event) {
+  if (!S.view || !S.bounds || S.pickMode) return;
+  const rect = $("map").getBoundingClientRect();
+  const key = pinAt(event.clientX - rect.left, event.clientY - rect.top);
+  if (key) { S.dragPin = key; $("map").style.cursor = "grabbing"; }
+}
+function onMapMouseMove(event) {
+  if (!S.view || !S.bounds) return;
+  const rect = $("map").getBoundingClientRect();
+  const px = event.clientX - rect.left, py = event.clientY - rect.top;
+  if (S.dragPin) {
+    const p = unproject(px, py);
+    setField(S.dragPin === "start" ? "start-lat" : "goal-lat", p.lat);
+    setField(S.dragPin === "start" ? "start-lon" : "goal-lon", p.lon);
+    hideTooltip(); draw(); return;
+  }
+  if (S.pickMode) { $("map").style.cursor = "crosshair"; hideTooltip(); return; }
+  $("map").style.cursor = pinAt(px, py) ? "grab" : "";
+  updateRouteTooltip(px, py);
+}
+function onMapMouseUp() {
+  if (!S.dragPin) return;
+  const key = S.dragPin; S.dragPin = null; S.suppressClick = true;
+  $("map").style.cursor = "";
+  const label = key === "start" ? "Starting position" : "Destination";
+  const warn = validatePoint(coordFromFields(key), label);
+  setVoyageValidation(warn ? `${warn} Planning will snap to the nearest navigable water.`
+                           : `${label} moved — compute the route to update.`, !warn);
   draw();
 }
+function swapPoints() {
+  const s = coordFromFields("start"), g = coordFromFields("goal");
+  setField("start-lat", g.lat); setField("start-lon", g.lon);
+  setField("goal-lat", s.lat); setField("goal-lon", s.lon);
+  setVoyageValidation("Swapped start and destination — compute the route.", true);
+  draw();
+}
+function haversineKm(a, b) {   // a, b = [lon, lat]
+  const rad = Math.PI / 180;
+  const dLat = (b[1] - a[1]) * rad, dLon = (b[0] - a[0]) * rad;
+  const h = Math.sin(dLat / 2) ** 2 +
+            Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function updateRouteTooltip(px, py) {
+  const tip = $("map-tooltip");
+  if (!S.routes || !$("tog-routes").checked) { tip.classList.remove("visible"); return; }
+  const order = [["shortest", "Shortest"], ["fastest", "Fastest"], ["recommended", "Recommended"]];
+  let best = null;
+  for (const [key, label] of order) {
+    const coords = (S.routes[key] || {}).coordinates;
+    if (!coords || coords.length < 2) continue;
+    let cum = 0, dBest = Infinity, along = 0;
+    for (let i = 0; i < coords.length - 1; i++) {
+      const c0 = coords[i], c1 = coords[i + 1];
+      const p0 = project(c0[1], c0[0]), p1 = project(c1[1], c1[0]);
+      const segKm = haversineKm(c0, c1);
+      const dx = p1.x - p0.x, dy = p1.y - p0.y, len2 = dx * dx + dy * dy;
+      let t = len2 ? ((px - p0.x) * dx + (py - p0.y) * dy) / len2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      const d = Math.hypot(px - (p0.x + t * dx), py - (p0.y + t * dy));
+      if (d < dBest) { dBest = d; along = cum + t * segKm; }
+      cum += segKm;
+    }
+    if (dBest <= 8 && (!best || dBest < best.d)) best = { label, d: dBest, along };
+  }
+  if (!best) { tip.classList.remove("visible"); return; }
+  const p = unproject(px, py);
+  tip.textContent = `${best.label} route · ${p.lat.toFixed(2)}°, ${p.lon.toFixed(2)}° · ≈${Math.round(best.along)} km along route`;
+  tip.style.left = `${px + 12}px`; tip.style.top = `${py + 12}px`;
+  tip.classList.add("visible");
+}
+function hideTooltip() { $("map-tooltip").classList.remove("visible"); }
 function downloadWaypoints() {
   if (!S.waypoints) return;
   const payload = { ...S.waypoints, disclaimer: "For demonstration only. Not connected to, tested with, or validated against any real vessel systems. Not for operational use." };
@@ -403,11 +515,17 @@ async function init() {
     slider.addEventListener("input", () => setLead(Number(slider.value)));
     $("plan-voyage").addEventListener("click", activateVoyage);
     $("use-location").addEventListener("click", useBrowserLocation);
-    $("pick-destination").addEventListener("click", () => {
-      S.pickingDestination = true;
-      setVoyageValidation("Click the map to set the destination.", true);
+    $("pick-start").addEventListener("click", () => setPickMode("start"));
+    $("pick-destination").addEventListener("click", () => setPickMode("goal"));
+    $("swap-points").addEventListener("click", swapPoints);
+    $("map").addEventListener("click", onMapClick);
+    $("map").addEventListener("mousedown", onMapMouseDown);
+    $("map").addEventListener("mousemove", onMapMouseMove);
+    $("map").addEventListener("mouseup", onMapMouseUp);
+    $("map").addEventListener("mouseleave", () => {
+      hideTooltip();
+      if (S.dragPin) { S.dragPin = null; $("map").style.cursor = ""; }
     });
-    $("map").addEventListener("click", pickDestination);
     $("download-waypoints").addEventListener("click", downloadWaypoints);
     ["coastline", "sic", "risk", "confidence", "bergs", "routes"].forEach((k) =>
       $(`tog-${k}`).addEventListener("change", draw));

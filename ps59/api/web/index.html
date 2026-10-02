@@ -29,10 +29,12 @@
         <label class="field-label">Starting position (WGS84)</label>
         <div class="coordinate-inputs"><input id="start-lat" type="number" step="0.25" min="-90" max="-60" aria-label="Start latitude" placeholder="Latitude" /><input id="start-lon" type="number" step="0.25" min="-180" max="180" aria-label="Start longitude" placeholder="Longitude" /></div>
         <button id="use-location" type="button">Use my location</button>
+        <button id="pick-start" type="button">Pick start on map</button>
         <p id="location-message" class="muted tiny">Browser location is shown plainly for confirmation. It will usually be outside this Antarctic demo grid.</p>
         <label class="field-label">Destination (WGS84)</label>
         <div class="coordinate-inputs"><input id="goal-lat" type="number" step="0.25" min="-90" max="-60" aria-label="Destination latitude" placeholder="Latitude" /><input id="goal-lon" type="number" step="0.25" min="-180" max="180" aria-label="Destination longitude" placeholder="Longitude" /></div>
         <button id="pick-destination" type="button">Pick destination on map</button>
+        <button id="swap-points" type="button">Swap start / destination</button>
         <p id="voyage-validation" class="status"></p>
         <button id="plan-voyage" class="primary" type="button">Compute route for this voyage</button>
       </section>
@@ -70,6 +72,7 @@
       <canvas id="map"></canvas>
       <div id="overlay-state" class="overlay hidden"></div>
       <div id="legend" class="legend"></div>
+      <div id="map-tooltip" class="map-tooltip"></div>
     </div>
 
     <aside id="metrics-panel">
