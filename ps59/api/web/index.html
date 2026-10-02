@@ -23,8 +23,23 @@
   <main id="layout">
     <aside id="sidebar">
       <section class="panel">
+        <h2>Voyage</h2>
+        <label class="field-label" for="vessel-select">Vessel class</label>
+        <select id="vessel-select" aria-label="Vessel class"></select>
+        <label class="field-label">Starting position (WGS84)</label>
+        <div class="coordinate-inputs"><input id="start-lat" type="number" step="0.25" min="-90" max="-60" aria-label="Start latitude" placeholder="Latitude" /><input id="start-lon" type="number" step="0.25" min="-180" max="180" aria-label="Start longitude" placeholder="Longitude" /></div>
+        <button id="use-location" type="button">Use my location</button>
+        <p id="location-message" class="muted tiny">Browser location is shown plainly for confirmation. It will usually be outside this Antarctic demo grid.</p>
+        <label class="field-label">Destination (WGS84)</label>
+        <div class="coordinate-inputs"><input id="goal-lat" type="number" step="0.25" min="-90" max="-60" aria-label="Destination latitude" placeholder="Latitude" /><input id="goal-lon" type="number" step="0.25" min="-180" max="180" aria-label="Destination longitude" placeholder="Longitude" /></div>
+        <button id="pick-destination" type="button">Pick destination on map</button>
+        <p id="voyage-validation" class="status"></p>
+        <button id="plan-voyage" class="primary" type="button">Show route for selected voyage</button>
+      </section>
+
+      <section class="panel">
         <h2>Scenario</h2>
-        <select id="scenario-select" aria-label="Scenario"></select>
+        <select id="scenario-select" aria-label="Cached scenario"></select>
         <p id="scenario-desc" class="muted"></p>
         <p id="scenario-status" class="status"></p>
       </section>
@@ -61,6 +76,12 @@
       <section class="panel">
         <h2>Benefit — headline <span class="tag">time-independent</span></h2>
         <table id="headline-table" class="metrics"></table>
+      </section>
+      <section class="panel" id="export-panel">
+        <h2>Simulated Autopilot Waypoint Export <span class="tag">Demo</span></h2>
+        <p class="muted tiny permanent-note">For demonstration only — illustrates how route output could integrate with a vessel's navigation system. Not connected to, tested with, or validated against any real vessel's systems. Not for operational use.</p>
+        <button id="download-waypoints" class="primary" type="button" disabled>Download JSON waypoint export</button>
+        <p id="export-status" class="muted tiny"></p>
       </section>
       <section class="panel">
         <h2>Objective <span class="tag secondary">risk-hours (caveated)</span></h2>

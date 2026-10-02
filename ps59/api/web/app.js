@@ -7,7 +7,7 @@ const S = {                    // app state
   leads: [0, 1, 2, 3, 5, 7], leadIdx: 3, scenarioId: null,
   grid: null, coastline: null, scenarios: [], weights: {}, layerNames: [],
   riskCache: {}, routes: null, bergs: [], metrics: null, prov: null,
-  bounds: null, view: null,
+  bounds: null, view: null, waypoints: null, pickingDestination: false,
 };
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x)) ? "—" : Number(x).toFixed(d);
@@ -126,7 +126,7 @@ function drawBergs(ctx) {
 }
 function drawRoutes(ctx) {
   if (!S.routes) return;
-  const order = [["shortest", "#7f9cf5", 2], ["recommended", "#48bb78", 3]];
+  const order = [["shortest", "#7f9cf5", 2], ["fastest", "#f6ad55", 2], ["recommended", "#48bb78", 3]];
   for (const [key, color, lw] of order) {
     const rt = S.routes[key]; if (!rt || !rt.coordinates) continue;
     ctx.beginPath();
@@ -143,9 +143,85 @@ function drawLegend() {
   if ($("tog-risk").checked) rows.push(["linear-gradient(90deg,#f6e05e,#ff5a4d)", "navigation risk (low→high)"]);
   if ($("tog-sic").checked) rows.push(["linear-gradient(90deg,#8888ff,#ffffff)", "sea-ice concentration"]);
   if ($("tog-bergs").checked) rows.push(["#ffd479", "iceberg forecast (± 1σ)"]);
-  if ($("tog-routes").checked) { rows.push(["#7f9cf5", "shortest route"]); rows.push(["#48bb78", "recommended route"]); }
+  if ($("tog-routes").checked) { rows.push(["#7f9cf5", "shortest route"]); rows.push(["#f6ad55", "fastest route"]); rows.push(["#48bb78", "recommended route"]); }
   $("legend").innerHTML = rows.map(([c, t]) =>
     `<div class="row"><span class="sw" style="background:${c}"></span>${t}</div>`).join("");
+}
+
+// ---- voyage input ------------------------------------------------------------
+function setField(id, value) { $(id).value = Number(value).toFixed(2); }
+function coordFromFields(prefix) {
+  return { lat: Number($(`${prefix}-lat`).value), lon: Number($(`${prefix}-lon`).value) };
+}
+function sampleGrid(encoded, meta, lat, lon) {
+  const row = Math.round((lat - meta.lat_min) / (meta.step * meta.stride));
+  const col = ((Math.round((lon - meta.lon_min) / (meta.step * meta.stride)) % meta.n_lon_ds) + meta.n_lon_ds) % meta.n_lon_ds;
+  if (row < 0 || row >= meta.n_lat_ds) return null;
+  return decodeU8(encoded)[row * meta.n_lon_ds + col];
+}
+function validatePoint(point, label) {
+  if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return `${label}: enter latitude and longitude.`;
+  if (point.lat < -90 || point.lat > -60 || point.lon < -180 || point.lon > 180)
+    return `${label}: outside the modeled Southern Ocean / Antarctic grid (60°S–90°S).`;
+  if (S.coastline && (sampleGrid(S.coastline.land_u8, S.coastline, point.lat, point.lon) || sampleGrid(S.coastline.shelf_u8, S.coastline, point.lat, point.lon)))
+    return `${label}: this grid cell is land or ice shelf and is impassable.`;
+  const risk = S.riskCache[currentLead()];
+  if (risk && sampleGrid(risk.total_u8, { ...S.grid, n_lat_ds: risk.shape[0], n_lon_ds: risk.shape[1] }, point.lat, point.lon) >= 216)
+    return `${label}: this cell is at or above the planner's hard risk cap.`;
+  return null;
+}
+function setVoyageValidation(message, ok) {
+  const target = $("voyage-validation"); target.textContent = message || "";
+  target.className = message ? `status ${ok ? "ok" : "bad"}` : "status";
+}
+function selectedScenario() { return S.scenarios.find((scenario) => scenario.id === S.scenarioId); }
+function setVoyageFromScenario(scenario) {
+  setField("start-lat", scenario.start_latlon[0]); setField("start-lon", scenario.start_latlon[1]);
+  setField("goal-lat", scenario.goal_latlon[0]); setField("goal-lon", scenario.goal_latlon[1]);
+  $("vessel-select").value = scenario.vessel_class;
+  setVoyageValidation("", false);
+}
+function samePoint(a, b) { return Math.abs(a.lat - b[0]) < 0.001 && Math.abs(a.lon - b[1]) < 0.001; }
+async function activateVoyage() {
+  const start = coordFromFields("start"), goal = coordFromFields("goal");
+  const error = validatePoint(start, "Starting position") || validatePoint(goal, "Destination");
+  if (error) { setVoyageValidation(error, false); return; }
+  const scenario = selectedScenario();
+  if ($("vessel-select").value !== scenario.vessel_class) {
+    setVoyageValidation("The selected vessel class does not match this cached scenario.", false); return;
+  }
+  if (!samePoint(start, scenario.start_latlon) || !samePoint(goal, scenario.goal_latlon)) {
+    setVoyageValidation("This offline bundle can display only its real precomputed scenario route. Choose the shown scenario coordinates or change scenario.", false); return;
+  }
+  setVoyageValidation("Validated against the operational grid; loading cached route.", true);
+  await selectScenario(scenario.id, false);
+}
+function useBrowserLocation() {
+  if (!navigator.geolocation) { $("location-message").textContent = "Browser geolocation is unavailable. Enter an Antarctic grid position manually."; return; }
+  $("location-message").textContent = "Requesting device location permission…";
+  navigator.geolocation.getCurrentPosition((position) => {
+    setField("start-lat", position.coords.latitude); setField("start-lon", position.coords.longitude);
+    $("location-message").textContent = `Detected ${position.coords.latitude.toFixed(5)}°, ${position.coords.longitude.toFixed(5)}°. Confirm it or switch to a manual Antarctic grid position; this desktop demo will usually detect a location outside Antarctica.`;
+    setVoyageValidation(validatePoint(coordFromFields("start"), "Detected position") || "Detected position is within the modeled grid.", !validatePoint(coordFromFields("start"), "Detected position"));
+  }, () => { $("location-message").textContent = "Location permission was denied or unavailable. Enter the starting position manually."; }, { enableHighAccuracy: false, timeout: 10000 });
+}
+function pickDestination(event) {
+  if (!S.pickingDestination || !S.view) return;
+  let nearest = null, best = Infinity;
+  for (let lat = -90; lat <= -60; lat += 0.5) for (let lon = -180; lon < 180; lon += 0.5) {
+    const point = project(lat, lon), distance = (point.x - event.offsetX) ** 2 + (point.y - event.offsetY) ** 2;
+    if (distance < best) { best = distance; nearest = { lat, lon }; }
+  }
+  S.pickingDestination = false; setField("goal-lat", nearest.lat); setField("goal-lon", nearest.lon);
+  setVoyageValidation(validatePoint(nearest, "Destination") || "Destination selected on map; validate the voyage to show its cached route.", !validatePoint(nearest, "Destination"));
+  overlay(null); draw();
+}
+function downloadWaypoints() {
+  if (!S.waypoints) return;
+  const payload = { ...S.waypoints, disclaimer: "For demonstration only. Not connected to, tested with, or validated against any real vessel systems. Not for operational use." };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
+  const link = document.createElement("a"); link.href = url; link.download = "vessel-waypoint-export-demo.json"; link.click(); URL.revokeObjectURL(url);
+  $("export-status").textContent = `${payload.waypoints.length} computed recommended-route waypoints downloaded.`;
 }
 
 // ---- panels -----------------------------------------------------------------
@@ -183,18 +259,22 @@ async function loadRisk(lead) {
   if (S.riskCache[lead]) return S.riskCache[lead];
   const r = await api(`/risk/${lead}`); S.riskCache[lead] = r; return r;
 }
-async function selectScenario(id) {
+async function selectScenario(id, populateVoyage = true) {
   S.scenarioId = id;
   const meta = S.scenarios.find((s) => s.id === id) || {};
+  if (populateVoyage) setVoyageFromScenario(meta);
   $("scenario-desc").textContent = (meta.description || "").trim();
   overlay("Loading scenario…");
   try {
-    const [routesResp, metrics, explain] = await Promise.all([
-      api(`/routes/${id}`), api(`/metrics/${id}`), api(`/explain/${id}`)]);
+    const [routesResp, metrics, explain, waypointResponse] = await Promise.all([
+      api(`/routes/${id}`), api(`/metrics/${id}`), api(`/explain/${id}`), api(`/routes/${id}/waypoints`)]);
     S.routes = routesResp.routes || {}; S.metrics = metrics;
+    S.waypoints = waypointResponse.feasible ? waypointResponse : null;
+    $("download-waypoints").disabled = !S.waypoints;
+    $("export-status").textContent = S.waypoints ? "Recommended route is ready for the simulated export." : "Export unavailable: no feasible recommended route.";
     const feasible = metrics.feasible;
     const stat = $("scenario-status");
-    stat.textContent = feasible ? "Feasible — route planned" : "Infeasible for this vessel";
+    stat.textContent = feasible ? "Feasible — cached route loaded" : "Infeasible for this vessel";
     stat.className = "status " + (feasible ? "ok" : "bad");
     $("why-text").textContent = explain.explanation ||
       (feasible ? "No detour needed." : (explain.failure || "No feasible route."));
@@ -234,6 +314,8 @@ async function init() {
     const sel = $("scenario-select");
     sel.innerHTML = S.scenarios.map((s) =>
       `<option value="${s.id}">${s.id}${s.feasible === false ? " (infeasible)" : ""}</option>`).join("");
+    const vessels = [...new Set(S.scenarios.map((s) => s.vessel_class))];
+    $("vessel-select").innerHTML = vessels.map((v) => `<option value="${v}">${v}</option>`).join("");
     const slider = $("lead-slider");
     slider.max = String(S.leads.length - 1);
     S.leadIdx = Math.min(3, S.leads.length - 1); slider.value = String(S.leadIdx);
@@ -241,6 +323,11 @@ async function init() {
 
     sel.addEventListener("change", () => selectScenario(sel.value));
     slider.addEventListener("input", () => setLead(Number(slider.value)));
+    $("plan-voyage").addEventListener("click", activateVoyage);
+    $("use-location").addEventListener("click", useBrowserLocation);
+    $("pick-destination").addEventListener("click", () => { S.pickingDestination = true; overlay("Click a destination cell on the map.", "Pick destination"); });
+    $("map").addEventListener("click", pickDestination);
+    $("download-waypoints").addEventListener("click", downloadWaypoints);
     ["coastline", "sic", "risk", "confidence", "bergs", "routes"].forEach((k) =>
       $(`tog-${k}`).addEventListener("change", draw));
     window.addEventListener("resize", draw);

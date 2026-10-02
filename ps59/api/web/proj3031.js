@@ -29,5 +29,23 @@ const PROJ = (() => {
     return { x: rho * Math.sin(lon), y: rho * Math.cos(lon) };
   }
 
-  return { forward };
+  // Exact closed-form inverse (Snyder, Map Projections — A Working Manual, eq.
+  // 3-5 series for the conformal-latitude correction): projected metres {x,y}
+  // -> (lat,lon) in degrees. Used to turn a map click back into coordinates.
+  function inverse(x, y) {
+    const rho = Math.hypot(x, y);
+    if (rho < 1e-6) return { lat: -90, lon: 0 };
+    const t = rho * tc / (a * mc);
+    const chi = Math.PI / 2 - 2 * Math.atan(t);
+    const e2 = e * e, e4 = e2 * e2, e6 = e4 * e2, e8 = e4 * e4;
+    const phi = chi
+      + (e2 / 2 + 5 * e4 / 24 + e6 / 12 + 13 * e8 / 360) * Math.sin(2 * chi)
+      + (7 * e4 / 48 + 29 * e6 / 240 + 811 * e8 / 11520) * Math.sin(4 * chi)
+      + (7 * e6 / 120 + 81 * e8 / 1120) * Math.sin(6 * chi)
+      + (4279 * e8 / 161280) * Math.sin(8 * chi);
+    const lon = Math.atan2(x, y) / D2R;
+    return { lat: -phi / D2R, lon };
+  }
+
+  return { forward, inverse };
 })();

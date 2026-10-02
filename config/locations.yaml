@@ -1,0 +1,314 @@
+# PS59 M6 — Curated Antarctic/Southern Ocean location list
+#
+# Offline-capable list of named locations for autocomplete. All coordinates
+# are approximate; some may have significant uncertainty. Locations marked
+# with "uncertain: true" should be used with caution.
+#
+# Sources: COMNAP Antarctic Facilities, SCAR Antarctic Gazetteer, public
+# station lists. Coordinates are WGS84 decimal degrees.
+#
+# Format:
+#   id: unique identifier
+#   name: display name
+#   region: geographic region for grouping
+#   type: station | port | waypoint | ice_edge
+#   lat: latitude (WGS84, decimal degrees)
+#   lon: longitude (WGS84, decimal degrees)
+#   uncertain: true if coordinates are approximate (optional)
+#   notes: additional context (optional)
+
+locations:
+  # ----- Research Stations -----
+  - id: mcmurdo
+    name: McMurdo Station (US)
+    region: Ross Sea
+    type: station
+    lat: -77.85
+    lon: 166.67
+    notes: Largest US Antarctic research station
+
+  - id: palmer
+    name: Palmer Station (US)
+    region: Antarctic Peninsula
+    type: station
+    lat: -64.77
+    lon: -64.05
+    notes: US station on Anvers Island
+
+  - id: mawson
+    name: Mawson Station (AU)
+    region: East Antarctica
+    type: station
+    lat: -67.60
+    lon: 62.88
+    notes: Australian station, Mac. Robertson Land
+
+  - id: casey
+    name: Casey Station (AU)
+    region: East Antarctica
+    type: station
+    lat: -66.28
+    lon: 110.53
+    notes: Australian station, Wilkes Land
+
+  - id: davis
+    name: Davis Station (AU)
+    region: East Antarctica
+    type: station
+    lat: -68.58
+    lon: 77.97
+    notes: Australian station, Princess Elizabeth Land
+
+  - id: neumayer
+    name: Neumayer Station III (DE)
+    region: Weddell Sea
+    type: station
+    lat: -70.67
+    lon: -8.25
+    notes: German station, Atka Bay
+
+  - id: halley
+    name: Halley VI Research Station (UK)
+    region: Weddell Sea
+    type: station
+    lat: -75.57
+    lon: -26.53
+    uncertain: true
+    notes: UK station, Brunt Ice Shelf - relocated 2017
+
+  - id: rothera
+    name: Rothera Research Station (UK)
+    region: Antarctic Peninsula
+    type: station
+    lat: -67.57
+    lon: -68.13
+    notes: UK station, Adelaide Island
+
+  - id: esperanza
+    name: Esperanza Base (AR)
+    region: Antarctic Peninsula
+    type: station
+    lat: -63.40
+    lon: -56.98
+    notes: Argentine station, Hope Bay
+
+  - id: vernadsky
+    name: Vernadsky Research Base (UA)
+    region: Antarctic Peninsula
+    type: station
+    lat: -65.25
+    lon: -64.27
+    notes: Ukrainian station (formerly UK Faraday)
+
+  - id: troll
+    name: Troll Research Station (NO)
+    region: Dronning Maud Land
+    type: station
+    lat: -72.02
+    lon: 2.53
+    notes: Norwegian station
+
+  - id: syowa
+    name: Syowa Station (JP)
+    region: East Ongul Island
+    type: station
+    lat: -69.00
+    lon: 39.58
+    notes: Japanese station
+
+  - id: novolazarevskaya
+    name: Novolazarevskaya Station (RU)
+    region: Queen Maud Land
+    type: station
+    lat: -70.77
+    lon: 11.83
+    notes: Russian station
+
+  - id: sanmartin
+    name: San Martín Station (AR)
+    region: Antarctic Peninsula
+    type: station
+    lat: -68.13
+    lon: -67.13
+    notes: Argentine station
+
+  - id: bellingshausen
+    name: Bellingshausen Station (RU)
+    region: Antarctic Peninsula
+    type: station
+    lat: -62.20
+    lon: -58.92
+    notes: Russian station, King George Island
+
+  - id: artigas
+    name: Artigas Base (UY)
+    region: Antarctic Peninsula
+    type: station
+    lat: -62.18
+    lon: -58.92
+    notes: Uruguayan station, King George Island
+
+  - id: frei
+    name: Frei Base (CL)
+    region: Antarctic Peninsula
+    type: station
+    lat: -62.20
+    lon: -58.93
+    notes: Chilean station, King George Island
+
+  - id: greatwall
+    name: Great Wall Station (CN)
+    region: Antarctic Peninsula
+    type: station
+    lat: -62.22
+    lon: -58.97
+    notes: Chinese station, King George Island
+
+  - id: commandante
+    name: Comandante Ferraz (BR)
+    region: Antarctic Peninsula
+    type: station
+    lat: -62.08
+    lon: -58.40
+    notes: Brazilian station, King George Island
+
+  - id: juba
+    name: King Sejong Station (KR)
+    region: Antarctic Peninsula
+    type: station
+    lat: -62.22
+    lon: -58.75
+    notes: Korean station, King George Island
+
+  # ----- Ports and Harbors -----
+  - id: mcmurdo_harbor
+    name: McMurdo Harbor
+    region: Ross Sea
+    type: port
+    lat: -77.85
+    lon: 166.67
+    notes: Ice harbor, seasonal access
+
+  - id: winter_quarters
+    name: Winter Quarters Bay
+    region: Ross Sea
+    type: port
+    lat: -77.85
+    lon: 166.67
+    notes: Historical Discovery expedition site
+
+  - id: narsaq
+    name: Narsaq (Greenland gateway)
+    region: Arctic
+    type: port
+    lat: 60.92
+    lon: -45.23
+    notes: NOT in Antarctic region - included for reference only
+
+  # ----- Navigation Waypoints -----
+  - id: drake_passage_north
+    name: Drake Passage North
+    region: Drake Passage
+    type: waypoint
+    lat: -55.00
+    lon: -60.00
+    uncertain: true
+    notes: General waypoint for Drake Passage transit
+
+  - id: drake_passage_south
+    name: Drake Passage South
+    region: Drake Passage
+    type: waypoint
+    lat: -62.00
+    lon: -60.00
+    uncertain: true
+    notes: General waypoint for Drake Passage transit
+
+  - id: antarctic_circle
+    name: Antarctic Circle
+    region: General
+    type: waypoint
+    lat: -66.56
+    lon: 0.00
+    uncertain: true
+    notes: Approximate crossing point
+
+  - id: cape_horn
+    name: Cape Horn
+    region: South America
+    type: waypoint
+    lat: -55.98
+    lon: -67.28
+    notes: Southern tip of South America
+
+  - id: cape_agulhas
+    name: Cape Agulhas
+    region: South Africa
+    type: waypoint
+    lat: -34.83
+    lon: 20.00
+    notes: Southern tip of Africa
+
+  # ----- Ice Edge References (Approximate) -----
+  - id: weddell_ice_edge_north
+    name: Weddell Sea Ice Edge (Summer)
+    region: Weddell Sea
+    type: ice_edge
+    lat: -60.00
+    lon: -40.00
+    uncertain: true
+    notes: Approximate summer ice edge position
+
+  - id: ross_ice_edge_north
+    name: Ross Sea Ice Edge (Summer)
+    region: Ross Sea
+    type: ice_edge
+    lat: -65.00
+    lon: 180.00
+    uncertain: true
+    notes: Approximate summer ice edge position
+
+  - id: east_antarctic_ice_edge
+    name: East Antarctic Ice Edge (Summer)
+    region: East Antarctica
+    type: ice_edge
+    lat: -65.00
+    lon: 90.00
+    uncertain: true
+    notes: Approximate summer ice edge position
+
+  # ----- Geographic Features -----
+  - id: south_pole
+    name: Geographic South Pole
+    region: Interior
+    type: waypoint
+    lat: -90.00
+    lon: 0.00
+    notes: Amundsen-Scott South Pole Station
+
+  - id: vinson_massif
+    name: Vinson Massif
+    region: Ellsworth Mountains
+    type: waypoint
+    lat: -78.52
+    lon: -85.63
+    uncertain: true
+    notes: Highest point in Antarctica
+
+  - id: transantarctic_north
+    name: Transantarctic Mountains (North)
+    region: Victoria Land
+    type: waypoint
+    lat: -75.00
+    lon: 160.00
+    uncertain: true
+    notes: Mountain range crossing point
+
+  - id: transantarctic_south
+    name: Transantarctic Mountains (South)
+    region: Ross Ice Shelf
+    type: waypoint
+    lat: -85.00
+    lon: 180.00
+    uncertain: true
+    notes: Mountain range crossing point

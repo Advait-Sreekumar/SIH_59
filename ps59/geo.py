@@ -75,3 +75,14 @@ def enu_step_km(lat1, lon1, lat2, lon2):
     if np.isscalar(lat1) and np.isscalar(lon1):
         return float(east[0]), float(north[0])
     return east, north
+
+
+def bearing_deg(lat1, lon1, lat2, lon2):
+    """WGS84 forward geodesic bearing (degrees true, 0-360) from point 1 to 2."""
+    az12, _, _ = _GEOD.inv(
+        np.atleast_1d(np.asarray(lon1, float)), np.atleast_1d(np.asarray(lat1, float)),
+        np.atleast_1d(np.asarray(lon2, float)), np.atleast_1d(np.asarray(lat2, float)),
+    )
+    out = (np.asarray(az12, float) + 360.0) % 360.0
+    scalar = np.isscalar(lat1) and np.isscalar(lon1)
+    return float(out[0]) if scalar else out

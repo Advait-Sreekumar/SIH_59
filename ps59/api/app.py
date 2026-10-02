@@ -15,22 +15,43 @@ Endpoints
   GET /risk/{lead}                - risk/confidence/SIC/dominant grid at a lead
   GET /forecasts                  - iceberg forecast points w/ per-lead sigma
   GET /routes/{id}                - route geometries (all planner variants)
-  GET /metrics/{id}               - comparison metrics (headline + secondary)
+  GET /routes/{id}/waypoints      - simulated autopilot waypoint export (cached route)
+  GET /metrics/{id}                - comparison metrics (headline + secondary)
   GET /explain/{id}               - "why this route" text + hazard breakdown
+  GET /ports                      - curated real research-station reference points
+  POST /plan                      - REAL route computation for an arbitrary start/goal
+                                     (the only endpoint that runs the planner at request
+                                     time; still 100% offline, fed from the bundle)
 """
 from __future__ import annotations
 
+import base64
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
+from ps59.api import live_route, ports, locations
 from ps59.api.bundle import Bundle, load_bundle
+from ps59.geo import bearing_deg
 
 WEB = Path(__file__).resolve().parent / "web"
 FOOTER = "Strategic advice on a 0.25 deg grid, not certified navigation."
+
+
+class LatLon(BaseModel):
+    lat: float = Field(ge=-90, le=-40)
+    lon: float = Field(ge=-180, le=180)
+
+
+class PlanRequest(BaseModel):
+    start: LatLon
+    goal: LatLon
+    vessel_class: str
 
 
 def create_app(bundle_root: Optional[str] = None) -> FastAPI:
@@ -72,7 +93,8 @@ def create_app(bundle_root: Optional[str] = None) -> FastAPI:
         d = b.scenarios_doc
         cards = [{"id": s["id"], "description": s.get("description", "").strip(),
                   "vessel_class": s.get("vessel_class"), "feasible": s.get("feasible"),
-                  "failure": s.get("failure")} for s in d["scenarios"]]
+                  "failure": s.get("failure"), "start_latlon": s.get("start_latlon"),
+                  "goal_latlon": s.get("goal_latlon")} for s in d["scenarios"]]
         return {"scenarios": cards, "weights": d["weights"], "cost": d["cost"],
                 "recommended_rule": d["recommended_rule"], "evaluation": d["evaluation"],
                 "vessel": d["vessel"], "vessel_classes": d["vessel_classes"],
@@ -124,6 +146,21 @@ def create_app(bundle_root: Optional[str] = None) -> FastAPI:
         return {"scenario_id": scenario_id, "routes": geo,
                 "feasible": bool(geo), "footer": FOOTER}
 
+    @app.get("/routes/{scenario_id}/waypoints")
+    def route_waypoints(scenario_id: str, variant: str = "recommended"):
+        scenario = _get_scenario(scenario_id)
+        rec = next((r for r in bundle().route_recs if r["scenario_id"] == scenario_id), None)
+        if rec is None or not scenario.get("feasible"):
+            return {"scenario_id": scenario_id, "feasible": False,
+                    "failure": scenario.get("failure", "no feasible route"), "footer": FOOTER}
+        if variant not in {"recommended", "shortest"}:
+            raise HTTPException(status_code=404, detail=f"unknown route variant '{variant}'")
+        key = "recommended" if variant == "recommended" else "baseline_shortest"
+        return {"schema": "ps59-vessel-waypoint-export/1", "scenario_id": scenario_id,
+                "route_variant": variant, "feasible": True,
+                "origin_time": rec["origin_time"], "vessel_class": scenario["vessel_class"],
+                "waypoints": _export_waypoints(bundle(), rec, key), "footer": FOOTER}
+
     @app.get("/metrics/{scenario_id}")
     def metrics(scenario_id: str):
         s = _get_scenario(scenario_id)
@@ -140,6 +177,45 @@ def create_app(bundle_root: Optional[str] = None) -> FastAPI:
                 "sensitivity": s.get("sensitivity", []),
                 "pc5_contrast": pc, "footer": FOOTER}
 
+    @app.get("/ports")
+    def ports_list():
+        return {"ports": ports.PORTS, "disclaimer": ports.DISCLAIMER, "footer": FOOTER}
+
+    @app.get("/locations")
+    def locations_search(query: str = "", limit: int = 10):
+        """Search curated Antarctic locations."""
+        return {"locations": locations.search_locations(query, limit), "footer": FOOTER}
+
+    @app.get("/locations/{loc_id}")
+    def location_detail(loc_id: str):
+        """Get a specific location by ID."""
+        loc = locations.get_location_by_id(loc_id)
+        if loc is None:
+            raise HTTPException(status_code=404, detail=f"location '{loc_id}' not found")
+        return {**loc, "footer": FOOTER}
+
+    @app.post("/plan")
+    def plan_route(req: PlanRequest):
+        b = bundle()
+        grid = b.manifest["grid"]
+        lat_lo, lat_hi = grid["lat_min"], grid["lat_min"] + grid["step"] * (grid["n_lat"] - 1)
+        for label, point in (("start", req.start), ("goal", req.goal)):
+            if not (lat_lo <= point.lat <= lat_hi):
+                raise HTTPException(status_code=422,
+                                    detail=f"{label}: latitude {point.lat} is outside the "
+                                           f"modelled grid ({lat_lo}..{lat_hi})")
+        classes = {v["class"] for v in b.scenarios_doc["vessel_classes"].values()}
+        if req.vessel_class not in classes:
+            raise HTTPException(status_code=422,
+                                detail=f"unknown vessel_class '{req.vessel_class}'")
+        result = live_route.plan_voyage(b, (req.start.lat, req.start.lon),
+                                        (req.goal.lat, req.goal.lon), req.vessel_class)
+        result["footer"] = FOOTER
+        result["metrics"] = _live_metrics_payload(result)
+        result["nearest_port_start"] = ports.nearest_port(req.start.lat, req.start.lon)
+        result["nearest_port_goal"] = ports.nearest_port(req.goal.lat, req.goal.lon)
+        return result
+
     if WEB.exists():
         @app.get("/")
         def index():
@@ -148,6 +224,51 @@ def create_app(bundle_root: Optional[str] = None) -> FastAPI:
         app.mount("/", StaticFiles(directory=str(WEB), html=True), name="web")
 
     return app
+
+
+def _bearing_deg(start: dict, end: dict) -> float:
+    return round(bearing_deg(start["lat"], start["lon"], end["lat"], end["lon"]), 2)
+
+
+
+def _grid_value(bundle: Bundle, field: str, lat: float, lon: float, lead: int) -> Optional[float]:
+    risk = bundle.risk(lead)
+    shape = risk["shape"]
+    grid = bundle.manifest["grid"]
+    row = round((lat - grid["lat_min"]) / (grid["step"] * grid["stride"]))
+    col = round((lon - grid["lon_min"]) / (grid["step"] * grid["stride"])) % shape[1]
+    if not 0 <= row < shape[0]:
+        return None
+    value = base64.b64decode(risk[field])[row * shape[1] + col]
+    return None if value == 255 else round(value / 254, 4)
+
+
+def _export_waypoints(bundle: Bundle, rec: dict, route_key: str) -> list[dict]:
+    route = rec[route_key]
+    origin = datetime.fromisoformat(rec["origin_time"])
+    rows = []
+    for index, point in enumerate(route):
+        next_point = route[index + 1] if index + 1 < len(route) else None
+        eta_h = float(point["eta_h"])
+        lead = min(bundle.leads, key=lambda candidate: abs(candidate * 24 - eta_h))
+        speed = None
+        if next_point:
+            distance = float(next_point["cumulative_distance_km"]) - float(point["cumulative_distance_km"])
+            duration = float(next_point["eta_h"]) - eta_h
+            speed = round(distance / duration, 2) if duration > 0 else None
+        rows.append({
+            "sequence": index + 1,
+            "latitude_wgs84_deg": point["lat"],
+            "longitude_wgs84_deg": point["lon"],
+            "planned_heading_true_deg": _bearing_deg(point, next_point) if next_point else None,
+            "planned_speed_kmh": speed,
+            "eta_utc": (origin + timedelta(hours=eta_h)).isoformat() + "Z",
+            "eta_hours_from_origin": eta_h,
+            "risk_map_lead_days": lead,
+            "local_risk": _grid_value(bundle, "total_u8", point["lat"], point["lon"], lead),
+            "local_confidence": _grid_value(bundle, "confidence_u8", point["lat"], point["lon"], lead),
+        })
+    return rows
 
 
 def _metrics_payload(s: dict) -> dict:
@@ -185,4 +306,46 @@ def _metrics_payload(s: dict) -> dict:
         "caveat": ("Headline = time-independent MC encounter metrics + mean/max cell risk, "
                    "with added time/distance beside them. risk-hours is secondary: it "
                    "confounds crossing safer cells with simply spending less time in transit."),
+        "footer": FOOTER}
+
+
+def _live_metrics_payload(result: dict) -> dict:
+    """Same shape as `_metrics_payload`, built from a freshly-computed `/plan`
+    result instead of a cached scenario, so the frontend reuses one renderer."""
+    if not result.get("feasible"):
+        return {"feasible": False, "failure": result.get("failure", "infeasible"), "footer": FOOTER}
+    sh, rc = result["shortest"], result["recommended"]
+    mc = (result.get("mc_eval") or {}).get("per_route", {})
+    msh, mrc = mc.get("shortest", {}), mc.get("recommended", {})
+
+    def _per100(route):
+        return round(100.0 * route["risk_exposure"] / route["distance_km"], 4) if route["distance_km"] > 0 else 0.0
+
+    return {
+        "feasible": True, "vessel_class": result.get("vessel_class"),
+        "headline": {
+            "p_encounter_shortest": msh.get("p_at_least_one"),
+            "p_encounter_recommended": mrc.get("p_at_least_one"),
+            "p_reduction": mrc.get("p_reduction_vs_shortest"),
+            "p_reduction_ci": mrc.get("p_reduction_ci"),
+            "expected_enc_shortest": msh.get("expected_encounters"),
+            "expected_enc_recommended": mrc.get("expected_encounters"),
+            "mean_risk_shortest": sh.get("mean_risk"), "mean_risk_recommended": rc.get("mean_risk"),
+            "max_risk_shortest": sh.get("max_risk"), "max_risk_recommended": rc.get("max_risk"),
+            "added_time_h": result.get("added_time_h"), "added_distance_km": result.get("added_distance_km"),
+            "distance_overhead_pct": result.get("distance_overhead_pct")},
+        "secondary": {
+            "risk_hours_shortest": sh.get("risk_exposure"),
+            "risk_hours_recommended": rc.get("risk_exposure"),
+            "risk_reduction_pct": result.get("risk_reduction_pct"),
+            "risk_exp_per_100km_shortest": _per100(sh),
+            "risk_exp_per_100km_recommended": _per100(rc),
+            "distance_km_shortest": sh.get("distance_km"), "distance_km_recommended": rc.get("distance_km"),
+            "time_h_shortest": sh.get("time_h"), "time_h_recommended": rc.get("time_h"),
+            "recommended_lambda": result.get("recommended_lambda")},
+        "caveat": ("Headline = time-independent MC encounter metrics + mean/max cell risk, "
+                   "with added time/distance beside them. risk-hours is secondary: it "
+                   "confounds crossing safer cells with simply spending less time in transit. "
+                   "Computed live on this grid, at the demo bundle's display resolution. "
+                   + result.get("mc_note", "")),
         "footer": FOOTER}

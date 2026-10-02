@@ -88,6 +88,17 @@ def test_routes_and_404(client):
     assert client.get("/routes/nope").status_code == 404
 
 
+def test_recommended_waypoint_export(client):
+    sid = _first_scenario(client)
+    j = client.get(f"/routes/{sid}/waypoints").json()
+    assert j["schema"] == "ps59-vessel-waypoint-export/1" and j["feasible"]
+    first, last = j["waypoints"][0], j["waypoints"][-1]
+    assert {"sequence", "latitude_wgs84_deg", "longitude_wgs84_deg", "planned_heading_true_deg", "planned_speed_kmh", "eta_utc", "local_risk", "local_confidence"} <= set(first)
+    assert first["sequence"] == 1 and first["planned_heading_true_deg"] is not None
+    assert last["planned_heading_true_deg"] is None and last["planned_speed_kmh"] is None
+    assert client.get(f"/routes/{sid}/waypoints?variant=invalid").status_code == 404
+
+
 def test_metrics_headline_is_time_independent(client):
     j = client.get("/scenarios").json()["scenarios"]
     feas = next(s["id"] for s in j if s["feasible"])
@@ -118,6 +129,50 @@ def test_explain_data_generated(client):
 def test_frontend_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "PS59" in r.text
+
+
+def test_ports_endpoint(client):
+    j = client.get("/ports").json()
+    assert len(j["ports"]) >= 5 and j["disclaimer"]
+    assert all({"id", "name", "lat", "lon"} <= set(p) for p in j["ports"])
+
+
+def test_plan_live_route_feasible(client):
+    body = {"start": {"lat": -61.0, "lon": -50.0}, "goal": {"lat": -63.0, "lon": -64.0},
+            "vessel_class": "PC5 ice-strengthened research/supply vessel (ASSUMPTION)"}
+    j = client.post("/plan", json=body).json()
+    assert j["feasible"] is True
+    assert j["shortest"]["distance_km"] > 0 and j["recommended"]["distance_km"] > 0
+    assert j["routes_geo"]["shortest"]["coordinates"] and j["routes_geo"]["recommended"]["coordinates"]
+    assert len(j["export_recommended"]) == j["recommended"]["n_wp"]
+    wp = j["export_recommended"][0]
+    assert {"sequence", "latitude_wgs84_deg", "longitude_wgs84_deg", "eta_utc", "local_risk"} <= set(wp)
+    assert j["metrics"]["feasible"] is True
+    assert j["nearest_port_start"]["distance_km"] >= 0
+
+
+def test_plan_rejects_land_point_with_suggestion(client):
+    # Use a point in the middle of Antarctica ( Dome A region ) that has no nearby water
+    body = {"start": {"lat": -81.0, "lon": 30.0}, "goal": {"lat": -80.0, "lon": 40.0},
+            "vessel_class": "PC5 ice-strengthened research/supply vessel (ASSUMPTION)"}
+    j = client.post("/plan", json=body).json()
+    assert j["feasible"] is False
+    assert "start_error" in j or "goal_error" in j
+    if "start_suggested" in j:
+        assert -90 <= j["start_suggested"]["lat"] <= -60
+        assert -180 <= j["start_suggested"]["lon"] <= 180
+
+
+def test_plan_rejects_out_of_grid_latitude(client):
+    body = {"start": {"lat": 20.0, "lon": 77.0}, "goal": {"lat": -63.0, "lon": -64.0},
+            "vessel_class": "PC5 ice-strengthened research/supply vessel (ASSUMPTION)"}
+    assert client.post("/plan", json=body).status_code == 422
+
+
+def test_plan_rejects_unknown_vessel_class(client):
+    body = {"start": {"lat": -61.0, "lon": -50.0}, "goal": {"lat": -63.0, "lon": -64.0},
+            "vessel_class": "not-a-real-vessel"}
+    assert client.post("/plan", json=body).status_code == 422
 
 
 def test_missing_bundle_returns_503(tmp_path):

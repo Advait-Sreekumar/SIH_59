@@ -1,0 +1,27 @@
+# PS59 — Handoff Status (task list: takeover brief 2026-10-02)
+
+Legend: DONE · PARTIAL · TODO. One commit per task; update this file before each commit.
+
+| # | Task | Status | Notes |
+|---|------|--------|-------|
+| 0 | Baseline: handoff audit + test pass | DONE | `python -m pytest` = 108 passed. Note: `make` is not installed on this Windows machine; `make test` ≡ `python -m pytest ps59/tests -q`. All previous-session backend work committed here. |
+| 1 | CORE: activateVoyage() calls POST /plan for arbitrary start/goal (typed, map click); presets become quick-demo only; vessel works for custom routes | TODO | Backend POST /plan + live_route.py done & tested. Frontend still restricts to cached scenarios. |
+| 2 | HONESTY: label live results "Live estimate (reduced-resolution bundle, no Monte-Carlo)"; MC stats only on cached presets | TODO | mc_note exists in live metrics caveat; UI labelling not done. |
+| 3 | MAP: click start AND destination, draggable pins, swap button, route hover tooltips, same colors | TODO | proj3031.js now has exact PROJ.inverse(); pick-destination currently broken (overlay swallows clicks). |
+| 4 | ERRORS: structured /plan errors {code,message,suggested_cell?}, nearest-navigable suggestion, "Accept suggested point" button | PARTIAL | live_route.py computes nearest_navigable suggestions on failure; not yet structured {code,...}, no UI button. |
+| 5 | AUTOCOMPLETE via GET /locations; add Hobart, Cape Town, Punta Arenas, Christchurch (uncertain flag); mark/hide locations north of 60°S | PARTIAL | /locations + config/locations.yaml done (~38 entries). Missing: the 4 gateway ports, north-of-60 hiding, UI autocomplete. |
+| 6 | OFFLINE: service worker caching bundle, online/offline badge, network-disabled test | TODO | |
+| 7 | AVOID-AREA: optional blocked_cells in /plan, "Avoid this area" UI, test route changes | TODO | |
+| 8 | FIXTURES+BENCH: 4 scenarios to ps59/tests/fixtures/, stop pytest writing report files, benchmark_plan.py 12+ seeded pairs incl. long routes, honest p50/p95 + infeasibles | PARTIAL | scripts/benchmark_plan.py exists (old form, writes JSON to repo root — root JSONs now gitignored). |
+| 9 | DOCS: README Mermaid diagram, docs/PITCH.md (3-min script, 5 slides, judge Q&A), docs/DEMO.md | PARTIAL | PHASE1_CACHED_VS_LIVE_REPORT.md + PHASE1_VESSEL_AND_DATE_LIMITATIONS.md exist. Departure date = documented limitation (planner has fixed t0; do NOT add a fake date control). |
+
+## Known constraints (do not violate)
+- No Leaflet/MapLibre/OSM/Nominatim; existing EPSG:3031 canvas only.
+- No fabricated numbers/controls; label anything simulated; no real-vessel naming.
+- demo_bundle/ (~1.57 MB) is committed and is the only data needed live.
+- Departure date unsupported by planner (fixed t0) — document, don't fake.
+- `make test` ≡ `python -m pytest` (make absent locally).
+
+## Manual test checklist (after Task 5)
+See docs/DEMO.md once written; until then: plan custom route, preset route, map
+click pick, vessel switch, land-point error, export download, 1280×720 layout.

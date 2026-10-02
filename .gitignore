@@ -48,3 +48,10 @@ Thumbs.db
 
 # Office lock/temp files from handoff docs
 ~$*
+
+# Generated report files (task 8 will stop pytest writing these)
+/benchmark_plan_results.json
+/test_plan_vs_cached_report.json
+/visual-check.png
+/infeasible-overlay.png
+node_modules/

@@ -160,16 +160,6 @@ commands shown by `make help`. Every target is offline once its inputs are cache
 `make demo` never touches the network. Global seed **59**; deps pinned in
 [`pyproject.toml`](pyproject.toml).
 
-## Team & roles
-
-Work is organised into three role areas, mapping to the module tree above.
-
-| Role area | Modules |
-| --- | --- |
-| Data & State, physics baselines | `ps59/state`, `Code/state_builder`, `ps59/physics` |
-| ML residual, uncertainty, risk map | `ps59/ml`, `ps59/risk`, `ps59/features` |
-| Route planner, offline demo, docs | `ps59/route`, `ps59/api`, `ps59/demo` |
-
 ## Tech stack
 
 - **Language / core:** Python ≥ 3.11, NumPy, pandas, xarray + netCDF4, SciPy,

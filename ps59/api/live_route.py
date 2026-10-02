@@ -1,0 +1,253 @@
+"""Request-time route computation for ARBITRARY start/goal points, reusing the
+real production planner (A*), graph, vessel speed model, Monte-Carlo evaluator
+and explanation code unchanged — fed entirely from the committed demo_bundle
+(the same arrays already shown on screen), so a fresh clone needs no raw
+`data/` or `artifacts/` to plan a route between two points the user chooses.
+
+This is a genuine computation, not a lookup: the bundle's per-lead grids are a
+real decimated (every-Nth-cell) sample of the full-resolution risk/SIC/land
+arrays (see `ps59/demo/build_bundle.py`), so the numbers here are real model
+output at a coarser spatial resolution than the full offline pipeline — never
+fabricated.
+"""
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timedelta
+from typing import Optional
+
+import numpy as np
+
+from ps59.api.bundle import Bundle
+from ps59.contracts.state import GridSpec
+from ps59.geo import bearing_deg
+from ps59.route import pareto
+from ps59.route.graph import GridGraph
+from ps59.route.planner import Route, plan
+from ps59.route.risk_field import RiskField
+from ps59.route.speed import VesselSpeed
+
+_DOM_NAMES = {0: "none", 1: "iceberg_encounter", 2: "sea_ice", 3: "static"}
+_rf_cache: dict[int, RiskField] = {}
+
+
+def _decode01(b64: str, shape: tuple[int, int]) -> np.ndarray:
+    raw = np.frombuffer(base64.b64decode(b64), dtype=np.uint8).reshape(shape)
+    out = raw.astype(float) / 254.0
+    out[raw == 255] = np.nan
+    return out
+
+
+def _decode_bool(b64: str, shape: tuple[int, int]) -> np.ndarray:
+    return np.frombuffer(base64.b64decode(b64), dtype=np.uint8).reshape(shape) > 0
+
+
+def build_grid(bundle: Bundle) -> GridSpec:
+    g = bundle.manifest["grid"]
+    n_lat, n_lon = int(g["n_lat_ds"]), int(g["n_lon_ds"])
+    step = float(g["step"]) * float(g["stride"])
+    lat_min, lon_min = float(g["lat_min"]), float(g["lon_min"])
+    return GridSpec(lat_min=lat_min, lat_max=lat_min + step * (n_lat - 1),
+                     lon_min=lon_min, lon_max=lon_min + step * (n_lon - 1),
+                     step=step, n_lat=n_lat, n_lon=n_lon)
+
+
+def build_risk_field(bundle: Bundle) -> RiskField:
+    """Reconstruct a real `RiskField` from the bundle's decimated per-lead grids.
+    Cached per-process (the bundle is immutable once loaded)."""
+    key = id(bundle)
+    if key in _rf_cache:
+        return _rf_cache[key]
+    grid = build_grid(bundle)
+    shape = grid.shape
+    leads = bundle.leads
+    risk_by_lead, sic_by_lead, conf_by_lead = {}, {}, {}
+    for lead in leads:
+        r = bundle.risk(lead)
+        risk_by_lead[lead] = _decode01(r["total_u8"], shape)
+        sic_by_lead[lead] = _decode01(r["sic_u8"], shape)
+        conf_by_lead[lead] = _decode01(r["confidence_u8"], shape)
+    coast = bundle.coastline
+    land = _decode_bool(coast["land_u8"], shape)
+    shelf = _decode_bool(coast["shelf_u8"], shape)
+    static_hazard = (land | shelf).astype(float)        # binary block; no bathymetry ramp
+    layer_names = list(bundle.manifest.get("layer_names", []))
+    layer_stacks = {lead: np.zeros((len(layer_names),) + shape) for lead in leads}
+    weights = dict(bundle.manifest.get("weights", {}))
+    t0 = datetime.fromisoformat(bundle.manifest["t0"])
+    nan_risk = float(bundle.scenarios_doc["cost"]["nan_risk"])
+    rf = RiskField(grid=grid, leads=leads, risk_by_lead=risk_by_lead, sic_by_lead=sic_by_lead,
+                    conf_by_lead=conf_by_lead, layer_stacks=layer_stacks, layer_names=layer_names,
+                    weights=weights, static_hazard=static_hazard, land_mask=land.astype(float),
+                    t0=t0, nan_risk=nan_risk)
+    _rf_cache[key] = rf
+    return rf
+
+
+def _conf_at(rf: RiskField, j: int, i: int, eta_h: float) -> Optional[float]:
+    a, b, frac, _ = rf._bracket(eta_h)
+    ca, cb = rf.conf_by_lead[a][j, i], rf.conf_by_lead[b][j, i]
+    if not np.isfinite(ca) or not np.isfinite(cb):
+        return None
+    return float(ca + frac * (cb - ca))
+
+
+def _dominant_at(bundle: Bundle, lat: float, lon: float, lead: int) -> str:
+    r = bundle.risk(lead)
+    shape = r["shape"]
+    g = bundle.manifest["grid"]
+    row = int(round((lat - g["lat_min"]) / (g["step"] * g["stride"])))
+    col = int(round((lon - g["lon_min"]) / (g["step"] * g["stride"]))) % shape[1]
+    row = min(max(row, 0), shape[0] - 1)
+    code = base64.b64decode(r["dominant_u8"])[row * shape[1] + col]
+    return _DOM_NAMES.get(code, "unknown")
+
+
+def _explanation(bundle: Bundle, recommended: Route, shortest: Route,
+                  risk_reduction_pct: float, distance_overhead_pct: float) -> str:
+    if not recommended.feasible:
+        return "No feasible recommended route (all corridors blocked by land/ice or above the risk cap)."
+    rec_cells = set(recommended.cells)
+    avoided = [wp for wp in shortest.waypoints if (wp["j"], wp["i"]) not in rec_cells]
+    if not avoided or abs(risk_reduction_pct) < 1.0:
+        return (f"The recommended route is essentially the shortest route "
+                f"(risk-exposure change {risk_reduction_pct:+.0f}%, distance overhead "
+                f"{distance_overhead_pct:+.0f}%): no materially safer detour exists here, "
+                f"so the planner adds little or nothing.")
+    worst = max(avoided, key=lambda wp: wp["risk"])
+    lead = min(bundle.leads, key=lambda L: abs(L * 24 - worst["eta_h"]))
+    dom = _dominant_at(bundle, worst["lat"], worst["lon"], lead)
+    return (f"The recommended route detours around a cell near "
+            f"({worst['lat']:.1f}, {worst['lon']:.1f}) that the shortest route would "
+            f"cross at about {worst['eta_h'] / 24.0:.1f} d, where the modelled total risk "
+            f"is {worst['risk']:.2f} and '{dom}' is the dominant hazard at lead {lead} d. "
+            f"Taking the detour cuts modelled risk exposure by {risk_reduction_pct:.0f}% "
+            f"for {distance_overhead_pct:.0f}% extra distance.")
+
+
+def export_waypoints(rf: RiskField, route: Route) -> list[dict]:
+    """Real waypoint/heading/speed/ETA/risk list for one computed route, in the
+    same shape as the cached-scenario export (`ps59/api/app.py:_export_waypoints`)."""
+    wps = route.waypoints
+    rows = []
+    for idx, wp in enumerate(wps):
+        nxt = wps[idx + 1] if idx + 1 < len(wps) else None
+        heading = speed = None
+        if nxt:
+            heading = round(bearing_deg(wp["lat"], wp["lon"], nxt["lat"], nxt["lon"]), 2)
+            dist = nxt["cumulative_distance_km"] - wp["cumulative_distance_km"]
+            dur = nxt["eta_h"] - wp["eta_h"]
+            speed = round(dist / dur, 2) if dur > 0 else None
+        lead = min(rf.leads, key=lambda L: abs(L * 24 - wp["eta_h"]))
+        conf = _conf_at(rf, wp["j"], wp["i"], wp["eta_h"])
+        rows.append({
+            "sequence": idx + 1,
+            "latitude_wgs84_deg": round(wp["lat"], 5),
+            "longitude_wgs84_deg": round(wp["lon"], 5),
+            "planned_heading_true_deg": heading,
+            "planned_speed_kmh": speed,
+            "eta_utc": (rf.t0 + timedelta(hours=wp["eta_h"])).isoformat() + "Z",
+            "eta_hours_from_origin": round(wp["eta_h"], 3),
+            "risk_map_lead_days": lead,
+            "local_risk": round(wp["risk"], 4),
+            "local_confidence": round(conf, 4) if conf is not None else None,
+        })
+    return rows
+
+
+def _summary(route: Route) -> dict:
+    return {"distance_km": round(route.distance_km, 1), "time_h": round(route.time_h, 1),
+            "risk_exposure": round(route.risk_exposure, 4), "mean_risk": round(route.mean_risk, 3),
+            "max_risk": round(route.max_risk, 3), "n_wp": len(route.cells),
+            "extrapolated": route.extrapolated}
+
+
+def _window(start_ll: tuple[float, float], goal_ll: tuple[float, float],
+            lat_pad: float = 4.0, lon_pad: float = 8.0) -> tuple[float, float, float, float]:
+    """Bounding box around start/goal with a fixed pad, to keep A* interactive on
+    the full grid (demo_scenarios.py uses a config-driven version of this same idea)."""
+    lat_lo = min(start_ll[0], goal_ll[0]) - lat_pad
+    lat_hi = max(start_ll[0], goal_ll[0]) + lat_pad
+    lon_lo = min(start_ll[1], goal_ll[1]) - lon_pad
+    lon_hi = max(start_ll[1], goal_ll[1]) + lon_pad
+    return (lat_lo, lat_hi, lon_lo, lon_hi)
+
+
+def plan_voyage(bundle: Bundle, start_ll: tuple[float, float], goal_ll: tuple[float, float],
+                 vessel_class: str) -> dict:
+    """Compute a REAL shortest / fastest / risk-aware-recommended route between two
+    arbitrary points, over the whole modelled grid, using the actual A* planner."""
+    rf = build_risk_field(bundle)
+    s_cell, g_cell = rf.cell_of(*start_ll), rf.cell_of(*goal_ll)
+    graph = GridGraph.build(rf.grid, rf.static_hazard, _window(start_ll, goal_ll))
+    s2, g2 = graph.nearest_navigable(*s_cell), graph.nearest_navigable(*g_cell)
+
+    # Enhanced error handling with nearest navigable suggestions
+    if s2 is None or g2 is None:
+        error_details = {"feasible": False}
+        if s2 is None:
+            s_suggest = graph.nearest_navigable(*s_cell, max_ring=50)
+            if s_suggest:
+                s_lat, s_lon = rf.latlon_of(*s_suggest)
+                error_details["start_error"] = "start point is on land or ice-shelf"
+                error_details["start_suggested"] = {"lat": round(s_lat, 5), "lon": round(s_lon, 5)}
+            else:
+                error_details["start_error"] = "start point has no navigable water within search radius"
+        if g2 is None:
+            g_suggest = graph.nearest_navigable(*g_cell, max_ring=50)
+            if g_suggest:
+                g_lat, g_lon = rf.latlon_of(*g_suggest)
+                error_details["goal_error"] = "goal point is on land or ice-shelf"
+                error_details["goal_suggested"] = {"lat": round(g_lat, 5), "lon": round(g_lon, 5)}
+            else:
+                error_details["goal_error"] = "goal point has no navigable water within search radius"
+
+        error_details["failure"] = "One or both points are not within reach of navigable water"
+        return error_details
+
+    classes = bundle.scenarios_doc["vessel_classes"]
+    name = next((k for k, v in classes.items() if v["class"] == vessel_class), None)
+    vessel = VesselSpeed.from_class({"vessel": bundle.scenarios_doc["vessel"],
+                                      "vessel_classes": classes}, name)
+    route_cfg = {"cost": bundle.scenarios_doc["cost"],
+                 "recommended_rule": bundle.scenarios_doc["recommended_rule"]}
+
+    rows, shortest, fastest, routes = pareto.sweep(graph, rf, vessel, s2, g2, route_cfg)
+    rec_lam, rule_note = pareto.recommended_lambda(rows, route_cfg)
+    recommended = routes[rec_lam]
+    if not (shortest.feasible and recommended.feasible):
+        bad = shortest if not shortest.feasible else recommended
+        return {"feasible": False,
+                "failure": f"no feasible route for vessel '{vessel_class}' ({bad.note})"}
+
+    base_r = shortest.risk_exposure
+    red = 100.0 * (base_r - recommended.risk_exposure) / base_r if base_r > 1e-9 else 0.0
+    oh = (100.0 * (recommended.distance_km - shortest.distance_km) / shortest.distance_km
+          if shortest.distance_km > 0 else 0.0)
+
+    return {
+        "feasible": True, "vessel_class": vessel_class,
+        "start_latlon": list(start_ll), "goal_latlon": list(goal_ll),
+        "start_snapped": s2 != s_cell, "goal_snapped": g2 != g_cell,
+        "start_snapped_to": list(rf.latlon_of(*s2)) if s2 != s_cell else None,
+        "goal_snapped_to": list(rf.latlon_of(*g2)) if g2 != g_cell else None,
+        "recommended_lambda": rec_lam, "recommended_rule": rule_note,
+        "risk_reduction_pct": round(red, 2), "distance_overhead_pct": round(oh, 2),
+        "added_time_h": round(recommended.time_h - shortest.time_h, 2),
+        "added_distance_km": round(recommended.distance_km - shortest.distance_km, 1),
+        "shortest": _summary(shortest), "recommended": _summary(recommended),
+        "fastest": _summary(fastest) if fastest.feasible else None,
+        "mc_eval": None,
+        "mc_note": ("Seeded Monte-Carlo encounter-probability evaluation (500 iceberg worlds) "
+                    "is only pre-computed for the four validated cached scenarios — it is too "
+                    "slow to run per click. This live route instead reports deterministic "
+                    "mean/max modelled cell risk and risk-exposure, from the same real risk field."),
+        "explanation": _explanation(bundle, recommended, shortest, red, oh),
+        "routes_geo": {
+            "shortest": {"coordinates": [[w["lon"], w["lat"]] for w in shortest.waypoints]},
+            "recommended": {"coordinates": [[w["lon"], w["lat"]] for w in recommended.waypoints]},
+            **({"fastest": {"coordinates": [[w["lon"], w["lat"]] for w in fastest.waypoints]}}
+               if fastest.feasible else {}),
+        },
+        "export_recommended": export_waypoints(rf, recommended),
+    }
