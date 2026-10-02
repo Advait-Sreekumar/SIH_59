@@ -5,7 +5,7 @@ Legend: DONE · PARTIAL · TODO. One commit per task; update this file before ea
 | # | Task | Status | Notes |
 |---|------|--------|-------|
 | 0 | Baseline: handoff audit + test pass | DONE | `python -m pytest` = 108 passed. Note: `make` is not installed on this Windows machine; `make test` ≡ `python -m pytest ps59/tests -q`. All previous-session backend work committed here. |
-| 1 | CORE: activateVoyage() calls POST /plan for arbitrary start/goal (typed, map click); presets become quick-demo only; vessel works for custom routes | TODO | Backend POST /plan + live_route.py done & tested. Frontend still restricts to cached scenarios. |
+| 1 | CORE: activateVoyage() calls POST /plan for arbitrary start/goal (typed, map click); presets become quick-demo only; vessel works for custom routes | DONE | Exact-match preset coordinates still hit the cached fast path (with MC stats). Map-click pick fixed (blocking overlay removed + exact PROJ.inverse unprojection). Verified in browser: custom PC5 + icebreaker routes drawn, infeasible error path renders, export enabled. |
 | 2 | HONESTY: label live results "Live estimate (reduced-resolution bundle, no Monte-Carlo)"; MC stats only on cached presets | TODO | mc_note exists in live metrics caveat; UI labelling not done. |
 | 3 | MAP: click start AND destination, draggable pins, swap button, route hover tooltips, same colors | TODO | proj3031.js now has exact PROJ.inverse(); pick-destination currently broken (overlay swallows clicks). |
 | 4 | ERRORS: structured /plan errors {code,message,suggested_cell?}, nearest-navigable suggestion, "Accept suggested point" button | PARTIAL | live_route.py computes nearest_navigable suggestions on failure; not yet structured {code,...}, no UI button. |

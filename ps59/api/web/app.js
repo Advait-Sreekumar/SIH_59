@@ -12,9 +12,13 @@ const S = {                    // app state
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x)) ? "—" : Number(x).toFixed(d);
 
-async function api(path) {
-  const r = await fetch(path, { headers: { "Accept": "application/json" } });
-  if (!r.ok) { const b = await r.json().catch(() => ({})); const e = new Error(b.detail || r.statusText); e.status = r.status; throw e; }
+async function api(path, opts) {
+  const r = await fetch(path, { headers: { "Accept": "application/json" }, ...opts });
+  if (!r.ok) {
+    const b = await r.json().catch(() => ({}));
+    const detail = Array.isArray(b.detail) ? b.detail.map((d) => d.msg || JSON.stringify(d)).join("; ") : b.detail;
+    const e = new Error(detail || r.statusText); e.status = r.status; throw e;
+  }
   return r.json();
 }
 function decodeU8(b64) {
@@ -59,6 +63,13 @@ function project(lat, lon) {
   const s = Math.min(sx, sy);
   const ox = (v.w - s * (b.xmax - b.xmin)) / 2, oy = (v.h - s * (b.ymax - b.ymin)) / 2;
   return { x: ox + (p.x - b.xmin) * s, y: v.h - (oy + (p.y - b.ymin) * s) };  // flip y for canvas
+}
+function unproject(px, py) {
+  const v = S.view, b = S.bounds;
+  const sx = v.w / (b.xmax - b.xmin), sy = v.h / (b.ymax - b.ymin);
+  const s = Math.min(sx, sy);
+  const ox = (v.w - s * (b.xmax - b.xmin)) / 2, oy = (v.h - s * (b.ymax - b.ymin)) / 2;
+  return PROJ.inverse(b.xmin + (px - ox) / s, b.ymin + (v.h - py - oy) / s);
 }
 
 // ---- grid layer rendering ---------------------------------------------------
@@ -182,19 +193,76 @@ function setVoyageFromScenario(scenario) {
   setVoyageValidation("", false);
 }
 function samePoint(a, b) { return Math.abs(a.lat - b[0]) < 0.001 && Math.abs(a.lon - b[1]) < 0.001; }
+function outOfGrid(point, label) {
+  if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return `${label}: enter latitude and longitude.`;
+  if (point.lat < -90 || point.lat > -60 || point.lon < -180 || point.lon > 180)
+    return `${label}: outside the modeled Southern Ocean / Antarctic grid (60°S–90°S).`;
+  return null;
+}
 async function activateVoyage() {
   const start = coordFromFields("start"), goal = coordFromFields("goal");
-  const error = validatePoint(start, "Starting position") || validatePoint(goal, "Destination");
+  const error = outOfGrid(start, "Starting position") || outOfGrid(goal, "Destination");
   if (error) { setVoyageValidation(error, false); return; }
-  const scenario = selectedScenario();
-  if ($("vessel-select").value !== scenario.vessel_class) {
-    setVoyageValidation("The selected vessel class does not match this cached scenario.", false); return;
+  const vessel = $("vessel-select").value;
+  // Fast path: typed points exactly match the selected preset — show its fully
+  // validated cached route (with Monte-Carlo evaluation) instead of recomputing.
+  const preset = selectedScenario();
+  if (preset && preset.feasible !== false && vessel === preset.vessel_class &&
+      samePoint(start, preset.start_latlon) && samePoint(goal, preset.goal_latlon)) {
+    setVoyageValidation("Coordinates match the selected preset — showing its validated cached route.", true);
+    await selectScenario(preset.id, false);
+    return;
   }
-  if (!samePoint(start, scenario.start_latlon) || !samePoint(goal, scenario.goal_latlon)) {
-    setVoyageValidation("This offline bundle can display only its real precomputed scenario route. Choose the shown scenario coordinates or change scenario.", false); return;
+  // Soft warning only: land / high-risk points are still planned — the planner
+  // snaps them to the nearest navigable water and says so.
+  const landWarn = validatePoint(start, "Starting position") || validatePoint(goal, "Destination");
+  await planLive(start, goal, vessel, landWarn);
+}
+async function planLive(start, goal, vessel, landWarn) {
+  const btn = $("plan-voyage"); btn.disabled = true;
+  setVoyageValidation(landWarn
+    ? `${landWarn} Planning anyway — the planner will snap to the nearest navigable water.`
+    : "Computing live route with the A* planner…", true);
+  overlay("Planning route…");
+  try {
+    const result = await api("/plan", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ start, goal, vessel_class: vessel }) });
+    applyLivePlan(result);
+  } catch (e) {
+    overlay(`Route planning failed (${e.status || ""}). ${e.message}`, "Error");
+    setVoyageValidation(e.message, false);
+  } finally { btn.disabled = false; }
+}
+function applyLivePlan(result) {
+  const stat = $("scenario-status");
+  $("scenario-desc").textContent = "";
+  if (!result.feasible) {
+    S.routes = null; S.waypoints = null;
+    $("download-waypoints").disabled = true;
+    $("export-status").textContent = "Export unavailable: live plan infeasible.";
+    const detail = result.failure +
+      (result.start_suggested ? ` Start suggestion: ${result.start_suggested.lat}, ${result.start_suggested.lon}.` : "") +
+      (result.goal_suggested ? ` Destination suggestion: ${result.goal_suggested.lat}, ${result.goal_suggested.lon}.` : "");
+    $("why-text").textContent = detail;
+    stat.textContent = "Live plan infeasible"; stat.className = "status bad";
+    renderMetrics({ feasible: false, failure: result.failure });
+    setVoyageValidation(detail, false);
+    overlay(detail, "Live plan infeasible");
+    draw(); return;
   }
-  setVoyageValidation("Validated against the operational grid; loading cached route.", true);
-  await selectScenario(scenario.id, false);
+  S.scenarioId = null; S.routes = result.routes_geo || {};
+  S.waypoints = { scenario_id: null, route_variant: "recommended (live)",
+                  vessel_class: result.vessel_class, waypoints: result.export_recommended };
+  $("download-waypoints").disabled = false;
+  $("export-status").textContent = "Live recommended route ready for the simulated export.";
+  stat.textContent = "Live estimate computed"; stat.className = "status ok";
+  $("why-text").textContent = result.explanation || "";
+  renderMetrics(result.metrics);
+  const moved = [];
+  if (result.start_snapped) moved.push("start");
+  if (result.goal_snapped) moved.push("destination");
+  setVoyageValidation(`Live route computed${moved.length ? ` (${moved.join(" and ")} moved to nearest navigable water)` : ""}.`, true);
+  overlay(null); draw();
 }
 function useBrowserLocation() {
   if (!navigator.geolocation) { $("location-message").textContent = "Browser geolocation is unavailable. Enter an Antarctic grid position manually."; return; }
@@ -206,15 +274,15 @@ function useBrowserLocation() {
   }, () => { $("location-message").textContent = "Location permission was denied or unavailable. Enter the starting position manually."; }, { enableHighAccuracy: false, timeout: 10000 });
 }
 function pickDestination(event) {
-  if (!S.pickingDestination || !S.view) return;
-  let nearest = null, best = Infinity;
-  for (let lat = -90; lat <= -60; lat += 0.5) for (let lon = -180; lon < 180; lon += 0.5) {
-    const point = project(lat, lon), distance = (point.x - event.offsetX) ** 2 + (point.y - event.offsetY) ** 2;
-    if (distance < best) { best = distance; nearest = { lat, lon }; }
-  }
-  S.pickingDestination = false; setField("goal-lat", nearest.lat); setField("goal-lon", nearest.lon);
-  setVoyageValidation(validatePoint(nearest, "Destination") || "Destination selected on map; validate the voyage to show its cached route.", !validatePoint(nearest, "Destination"));
-  overlay(null); draw();
+  if (!S.pickingDestination || !S.view || !S.bounds) return;
+  const rect = $("map").getBoundingClientRect();
+  const p = unproject(event.clientX - rect.left, event.clientY - rect.top);
+  S.pickingDestination = false;
+  setField("goal-lat", p.lat); setField("goal-lon", p.lon);
+  const warn = validatePoint(p, "Destination");
+  setVoyageValidation(warn ? `${warn} Planning will snap to the nearest navigable water.`
+                           : "Destination picked on map — compute the route.", !warn);
+  draw();
 }
 function downloadWaypoints() {
   if (!S.waypoints) return;
@@ -325,7 +393,10 @@ async function init() {
     slider.addEventListener("input", () => setLead(Number(slider.value)));
     $("plan-voyage").addEventListener("click", activateVoyage);
     $("use-location").addEventListener("click", useBrowserLocation);
-    $("pick-destination").addEventListener("click", () => { S.pickingDestination = true; overlay("Click a destination cell on the map.", "Pick destination"); });
+    $("pick-destination").addEventListener("click", () => {
+      S.pickingDestination = true;
+      setVoyageValidation("Click the map to set the destination.", true);
+    });
     $("map").addEventListener("click", pickDestination);
     $("download-waypoints").addEventListener("click", downloadWaypoints);
     ["coastline", "sic", "risk", "confidence", "bergs", "routes"].forEach((k) =>
