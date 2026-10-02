@@ -151,23 +151,67 @@ def test_plan_live_route_feasible(client):
     assert j["nearest_port_start"]["distance_km"] >= 0
 
 
-def test_plan_rejects_land_point_with_suggestion(client):
-    # Use a point in the middle of Antarctica ( Dome A region ) that has no nearby water
-    body = {"start": {"lat": -81.0, "lon": 30.0}, "goal": {"lat": -80.0, "lon": 40.0},
-            "vessel_class": "PC5 ice-strengthened research/supply vessel (ASSUMPTION)"}
-    j = client.post("/plan", json=body).json()
-    assert j["feasible"] is False
-    assert "start_error" in j or "goal_error" in j
-    if "start_suggested" in j:
-        assert -90 <= j["start_suggested"]["lat"] <= -60
-        assert -180 <= j["start_suggested"]["lon"] <= 180
-    err = j["error"]
-    assert err["code"] in ("start_not_navigable", "goal_not_navigable", "points_not_navigable")
-    assert err["message"]
-    if "suggested_cell" in err:
-        assert err["suggested_cell"]["point"] in ("start", "goal")
-        assert -90 <= err["suggested_cell"]["lat"] <= -60
-        assert -180 <= err["suggested_cell"]["lon"] <= 180
+_PC5 = "PC5 ice-strengthened research/supply vessel (ASSUMPTION)"
+
+
+def test_plan_mask_hole_points_offer_no_unroutable_suggestion(client):
+    # Coastline-raster holes (e.g. near -84,45) register as water but are
+    # isolated: "Accept suggested point" must never offer one, and the error
+    # must say plainly that no routable suggestion exists.
+    cases = [((-81.0, 30.0), (-80.0, 40.0), "points_not_navigable"),
+             ((-84.0, 45.0), (-66.0, -62.5), "start_not_navigable")]
+    for (s_lat, s_lon), (g_lat, g_lon), code in cases:
+        j = client.post("/plan", json={"start": {"lat": s_lat, "lon": s_lon},
+                                       "goal": {"lat": g_lat, "lon": g_lon},
+                                       "vessel_class": _PC5}).json()
+        assert j["feasible"] is False
+        assert j["error"]["code"] == code
+        assert "no routable suggestion" in j["error"]["message"]
+        assert "suggested_cell" not in j["error"] and "suggested_cells" not in j["error"]
+        assert "start_suggested" not in j and "goal_suggested" not in j
+
+
+def test_plan_any_returned_suggestion_is_routable(client):
+    # Whatever the error path offers, accepting it must produce a feasible
+    # plan (suggestions are validated by running the real planner on the
+    # post-accept pair before they are returned).
+    bodies = [((-81.0, 30.0), (-80.0, 40.0)),      # Dome A mask-hole pair
+              ((-64.5, -62.5), (-66.0, -62.5)),    # land start, ice-locked pocket
+              ((-77.5, 166.0), (-72.0, 170.0)),    # McMurdo-area ice
+              ((-73.0, -75.0), (-70.0, -80.0))]    # interior "water" artifacts
+    for (s_lat, s_lon), (g_lat, g_lon) in bodies:
+        j = client.post("/plan", json={"start": {"lat": s_lat, "lon": s_lon},
+                                       "goal": {"lat": g_lat, "lon": g_lon},
+                                       "vessel_class": _PC5}).json()
+        if j["feasible"]:
+            continue
+        err = j.get("error", {})
+        offered = []
+        if "suggested_cell" in err:
+            offered = [err["suggested_cell"]] + err.get("suggested_cells", [])[1:]
+        for sug in offered:
+            assert sug["point"] in ("start", "goal")
+            start = {"lat": sug["lat"], "lon": sug["lon"]} if sug["point"] == "start" \
+                else {"lat": s_lat, "lon": s_lon}
+            goal = {"lat": sug["lat"], "lon": sug["lon"]} if sug["point"] == "goal" \
+                else {"lat": g_lat, "lon": g_lon}
+            j2 = client.post("/plan", json={"start": start, "goal": goal,
+                                            "vessel_class": _PC5}).json()
+            assert j2["feasible"] is True, f"suggestion {sug} did not replan feasible"
+
+
+def test_pair_routable_validator(client):
+    # The suggestion validator itself: a known-feasible pair passes, a
+    # mask-hole start can never pass.
+    from ps59.api import live_route as lr
+    bundle = load_bundle()
+    rf = lr.build_risk_field(bundle)
+    doc = {"vessel": bundle.scenarios_doc["vessel"],
+           "vessel_classes": bundle.scenarios_doc["vessel_classes"]}
+    vessel = lr.VesselSpeed.from_class(doc, "pc5")
+    cfg = {"cost": bundle.scenarios_doc["cost"]}
+    assert lr._pair_routable(rf, vessel, cfg, (-61.0, -50.0), (-63.0, -64.0)) is True
+    assert lr._pair_routable(rf, vessel, cfg, (-84.0, 45.0), (-63.0, -64.0)) is False
 
 
 def test_plan_rejects_out_of_grid_latitude(client):

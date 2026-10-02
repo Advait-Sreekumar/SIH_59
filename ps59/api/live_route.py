@@ -162,6 +162,98 @@ def _summary(route: Route) -> dict:
             "extrapolated": route.extrapolated}
 
 
+_MIN_MAIN_COMPONENT_CELLS = 20   # navigable patches smaller than this are mask holes
+
+
+def _reachable(graph: GridGraph, a: Optional[tuple], b: Optional[tuple]) -> bool:
+    """DFS over passable cells: is ``b`` in the same connected region as ``a``?"""
+    if a is None or b is None:
+        return False
+    seen = {a}
+    stack = [a]
+    while stack:
+        cell = stack.pop()
+        if cell == b:
+            return True
+        for nj, ni, _km in graph.neighbors(*cell):
+            nxt = (nj, ni)
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    return False
+
+
+def _is_main_component(graph: GridGraph, cell: tuple) -> bool:
+    """True if ``cell`` sits in a navigable component of at least
+    ``_MIN_MAIN_COMPONENT_CELLS`` cells (BFS with early exit)."""
+    seen = {cell}
+    stack = [cell]
+    while stack:
+        cj, ci = stack.pop()
+        for nj, ni, _km in graph.neighbors(cj, ci):
+            nxt = (nj, ni)
+            if nxt not in seen:
+                seen.add(nxt)
+                if len(seen) >= _MIN_MAIN_COMPONENT_CELLS:
+                    return True
+                stack.append(nxt)
+    return False
+
+
+def _pair_routable(rf: RiskField, vessel: VesselSpeed, route_cfg: dict,
+                   a_ll: tuple, b_ll: tuple) -> bool:
+    """Would the REAL planner find a route for exactly this pair of lat/lons?
+    Builds the pair's own window, snaps both endpoints, and runs the
+    shortest-objective A* with the same SIC/risk gating the accept-replan will
+    use — so an offered suggestion is guaranteed to produce a route."""
+    graph = GridGraph.build(rf.grid, rf.static_hazard, _window(a_ll, b_ll))
+    a2 = graph.nearest_navigable(*rf.cell_of(*a_ll))
+    b2 = graph.nearest_navigable(*rf.cell_of(*b_ll))
+    if a2 is None or b2 is None:
+        return False
+    risk_cap = float(route_cfg["cost"]["risk_cap"])
+    return plan(graph, rf, vessel, a2, b2, "shortest", 0.0, risk_cap).feasible
+
+
+def _component_size(graph: GridGraph, cell: tuple) -> int:
+    """Number of passable cells in the connected component containing ``cell``."""
+    seen = {cell}
+    stack = [cell]
+    while stack:
+        cj, ci = stack.pop()
+        for nj, ni, _km in graph.neighbors(cj, ci):
+            nxt = (nj, ni)
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    return len(seen)
+
+
+def _main_component(graph: GridGraph) -> set:
+    """Largest connected passable component of the (windowed) graph."""
+    best: set = set()
+    seen: set = set()
+    ny, nx = graph.grid.shape
+    for j in range(ny):
+        for i in range(nx):
+            if graph.blocked[j, i] or (j, i) in seen:
+                continue
+            comp = {(j, i)}
+            seen.add((j, i))
+            stack = [(j, i)]
+            while stack:
+                cj, ci = stack.pop()
+                for nj, ni, _km in graph.neighbors(cj, ci):
+                    nxt = (nj, ni)
+                    if nxt not in seen:
+                        seen.add(nxt)
+                        comp.add(nxt)
+                        stack.append(nxt)
+            if len(comp) > len(best):
+                best = comp
+    return best
+
+
 def _window(start_ll: tuple[float, float], goal_ll: tuple[float, float],
             lat_pad: float = 4.0, lon_pad: float = 8.0) -> tuple[float, float, float, float]:
     """Bounding box around start/goal with a fixed pad, to keep A* interactive on
@@ -182,26 +274,83 @@ def plan_voyage(bundle: Bundle, start_ll: tuple[float, float], goal_ll: tuple[fl
     graph = GridGraph.build(rf.grid, rf.static_hazard, _window(start_ll, goal_ll))
     s2, g2 = graph.nearest_navigable(*s_cell), graph.nearest_navigable(*g_cell)
 
+    # nearest_navigable can snap into isolated land-mask "holes" (coastline-raster
+    # artifact, e.g. near -84,45) that register as water but reach nothing, so a
+    # snapped endpoint is only usable if it can actually reach the other endpoint.
+    if s2 is not None and not _is_main_component(graph, s2):
+        s2 = None
+    if g2 is not None and not _is_main_component(graph, g2):
+        g2 = None
+    if s2 is not None and g2 is not None and not _reachable(graph, s2, g2):
+        # Snapped cells exist but cannot reach each other. Demote any endpoint
+        # that was machine-snapped (raw cell blocked) or that sits in the
+        # smaller component (a mask-hole artifact like -84,45): the error flow
+        # will then suggest a connected cell or say none exists. Two genuine
+        # large water regions stay — the sweep below reports "unroutable".
+        s_size, g_size = _component_size(graph, s2), _component_size(graph, g2)
+        if graph.is_blocked(*s_cell) or s_size < g_size:
+            s2 = None
+        if graph.is_blocked(*g_cell) or g_size < s_size:
+            g2 = None
+
+    classes = bundle.scenarios_doc["vessel_classes"]
+    name = next((k for k, v in classes.items() if v["class"] == vessel_class), None)
+    vessel = VesselSpeed.from_class({"vessel": bundle.scenarios_doc["vessel"],
+                                      "vessel_classes": classes}, name)
+    route_cfg = {"cost": bundle.scenarios_doc["cost"],
+                 "recommended_rule": bundle.scenarios_doc["recommended_rule"]}
+
     # Enhanced error handling with nearest navigable suggestions
     if s2 is None or g2 is None:
         error_details = {"feasible": False}
+        s_cand = None if s2 is not None else graph.nearest_navigable(*s_cell, max_ring=50)
+        g_cand = None if g2 is not None else graph.nearest_navigable(*g_cell, max_ring=50)
+        # A suggestion must be routable: simulate the post-accept request (the
+        # pair's own window and snaps) and require mutual reachability — never
+        # an isolated mask hole, and never a cell the accept-replan would
+        # reject again. When a candidate has no partner to validate against,
+        # require membership in the main navigable component instead.
+        s_dropped = g_dropped = False
+        if s2 is None and g2 is None:
+            if s_cand is not None and g_cand is not None:
+                if not _pair_routable(rf, vessel, route_cfg, rf.latlon_of(*s_cand), rf.latlon_of(*g_cand)):
+                    s_cand = g_cand = None
+                    s_dropped = g_dropped = True
+            else:
+                main = _main_component(graph)
+                if s_cand is not None and s_cand not in main:
+                    s_cand, s_dropped = None, True
+                if g_cand is not None and g_cand not in main:
+                    g_cand, g_dropped = None, True
+        else:
+            if s_cand is not None and not _pair_routable(rf, vessel, route_cfg, rf.latlon_of(*s_cand), goal_ll):
+                s_cand, s_dropped = None, True
+            if g_cand is not None and not _pair_routable(rf, vessel, route_cfg, start_ll, rf.latlon_of(*g_cand)):
+                g_cand, g_dropped = None, True
+
         suggestions = []
         if s2 is None:
-            s_suggest = graph.nearest_navigable(*s_cell, max_ring=50)
-            if s_suggest:
-                s_lat, s_lon = rf.latlon_of(*s_suggest)
+            if s_cand is not None:
+                s_lat, s_lon = rf.latlon_of(*s_cand)
                 error_details["start_error"] = "start point is on land or ice-shelf"
                 error_details["start_suggested"] = {"lat": round(s_lat, 5), "lon": round(s_lon, 5)}
                 suggestions.append({"point": "start", "lat": round(s_lat, 5), "lon": round(s_lon, 5)})
+            elif s_dropped:
+                error_details["start_error"] = ("start point is on land or ice-shelf; its nearest modelled "
+                                                "water is isolated or disconnected from the other endpoint, "
+                                                "so no routable suggestion is offered")
             else:
                 error_details["start_error"] = "start point has no navigable water within search radius"
         if g2 is None:
-            g_suggest = graph.nearest_navigable(*g_cell, max_ring=50)
-            if g_suggest:
-                g_lat, g_lon = rf.latlon_of(*g_suggest)
+            if g_cand is not None:
+                g_lat, g_lon = rf.latlon_of(*g_cand)
                 error_details["goal_error"] = "goal point is on land or ice-shelf"
                 error_details["goal_suggested"] = {"lat": round(g_lat, 5), "lon": round(g_lon, 5)}
                 suggestions.append({"point": "goal", "lat": round(g_lat, 5), "lon": round(g_lon, 5)})
+            elif g_dropped:
+                error_details["goal_error"] = ("goal point is on land or ice-shelf; its nearest modelled "
+                                               "water is isolated or disconnected from the other endpoint, "
+                                               "so no routable suggestion is offered")
             else:
                 error_details["goal_error"] = "goal point has no navigable water within search radius"
 
@@ -218,13 +367,6 @@ def plan_voyage(bundle: Bundle, start_ll: tuple[float, float], goal_ll: tuple[fl
         error_details["error"] = structured
         error_details["failure"] = "One or both points are not within reach of navigable water"
         return error_details
-
-    classes = bundle.scenarios_doc["vessel_classes"]
-    name = next((k for k, v in classes.items() if v["class"] == vessel_class), None)
-    vessel = VesselSpeed.from_class({"vessel": bundle.scenarios_doc["vessel"],
-                                      "vessel_classes": classes}, name)
-    route_cfg = {"cost": bundle.scenarios_doc["cost"],
-                 "recommended_rule": bundle.scenarios_doc["recommended_rule"]}
 
     rows, shortest, fastest, routes = pareto.sweep(graph, rf, vessel, s2, g2, route_cfg)
     rec_lam, rule_note = pareto.recommended_lambda(rows, route_cfg)
