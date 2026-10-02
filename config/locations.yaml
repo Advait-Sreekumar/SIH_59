@@ -312,3 +312,41 @@ locations:
     lon: 180.00
     uncertain: true
     notes: Mountain range crossing point
+
+  # ----- Southern Ocean gateway ports (all north of 60°S — outside the
+  # modelled grid; shown for reference, coordinates approximate) -----
+  - id: hobart
+    name: Hobart (AU)
+    region: Tasmania
+    type: port
+    lat: -42.88
+    lon: 147.33
+    uncertain: true
+    notes: Main Australian Antarctic program gateway port
+
+  - id: cape_town
+    name: Cape Town (ZA)
+    region: South Africa
+    type: port
+    lat: -33.91
+    lon: 18.42
+    uncertain: true
+    notes: Common departure port for the Weddell Sea and SANAE IV
+
+  - id: punta_arenas
+    name: Punta Arenas (CL)
+    region: Patagonia
+    type: port
+    lat: -53.16
+    lon: -70.91
+    uncertain: true
+    notes: Primary Chilean gateway to the Antarctic Peninsula
+
+  - id: lyttelton_christchurch
+    name: Christchurch / Lyttelton (NZ)
+    region: New Zealand
+    type: port
+    lat: -43.61
+    lon: 172.72
+    uncertain: true
+    notes: New Zealand gateway port for the Ross Sea

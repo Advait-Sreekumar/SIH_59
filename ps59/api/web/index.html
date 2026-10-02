@@ -26,6 +26,16 @@
         <h2>Voyage</h2>
         <label class="field-label" for="vessel-select">Vessel class</label>
         <select id="vessel-select" aria-label="Vessel class"></select>
+        <label class="field-label" for="location-search">Location search</label>
+        <input id="location-search" type="text" list="location-list" autocomplete="off" placeholder="Port or station, e.g. Hobart" />
+        <datalist id="location-list"></datalist>
+        <div class="coordinate-inputs">
+          <select id="location-target" aria-label="Apply location to">
+            <option value="start">Set as start</option>
+            <option value="goal">Set as destination</option>
+          </select>
+        </div>
+        <p id="location-search-note" class="muted tiny"></p>
         <label class="field-label">Starting position (WGS84)</label>
         <div class="coordinate-inputs"><input id="start-lat" type="number" step="0.25" min="-90" max="-60" aria-label="Start latitude" placeholder="Latitude" /><input id="start-lon" type="number" step="0.25" min="-180" max="180" aria-label="Start longitude" placeholder="Longitude" /></div>
         <button id="use-location" type="button">Use my location</button>

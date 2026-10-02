@@ -8,7 +8,7 @@ const S = {                    // app state
   grid: null, coastline: null, scenarios: [], weights: {}, layerNames: [],
   riskCache: {}, routes: null, bergs: [], metrics: null, prov: null,
   bounds: null, view: null, waypoints: null, pickMode: null, dragPin: null,
-  suppressClick: false,
+  suppressClick: false, locations: [],
 };
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x)) ? "—" : Number(x).toFixed(d);
@@ -465,6 +465,39 @@ function renderMetrics(m) {
   $("metrics-caveat").textContent = m.caveat || "";
 }
 
+// ---- location search (GET /locations) ----------------------------------------
+function locationLabel(loc) {
+  let label = loc.name;
+  if (loc.uncertain) label += " · coords uncertain";
+  if (loc.lat > -60) label += " · north of 60°S (outside grid)";
+  return label;
+}
+function applyLocation(loc) {
+  const target = $("location-target").value;
+  setField(`${target}-lat`, loc.lat); setField(`${target}-lon`, loc.lon);
+  const label = target === "start" ? "Starting position" : "Destination";
+  const parts = [`${loc.name} — ${loc.region} · ${loc.type}`];
+  if (loc.uncertain) parts.push("coordinates are approximate");
+  if (loc.lat > -60) parts.push("north of 60°S — outside the modelled grid (60°S–90°S)");
+  $("location-search-note").textContent = parts.join(" · ");
+  const warn = outOfGrid({ lat: loc.lat, lon: loc.lon }, label) || validatePoint({ lat: loc.lat, lon: loc.lon }, label);
+  if (warn) setVoyageValidation(`${warn} Move it inside the grid to plan.`, false);
+  else setVoyageValidation(`${label} set from "${loc.name}" — compute the route.`, true);
+  draw();
+}
+function wireLocationSearch() {
+  const input = $("location-search");
+  $("location-list").innerHTML = S.locations.map((loc) =>
+    `<option value="${locationLabel(loc)}"></option>`).join("");
+  input.addEventListener("change", () => {
+    const name = input.value.split(" · ")[0].trim().toLowerCase();
+    const loc = S.locations.find((l) => l.name.toLowerCase() === name);
+    if (!loc) { $("location-search-note").textContent = ""; return; }
+    applyLocation(loc);
+    input.value = "";
+  });
+}
+
 // ---- data loading -----------------------------------------------------------
 async function loadRisk(lead) {
   if (S.riskCache[lead]) return S.riskCache[lead];
@@ -510,11 +543,14 @@ async function setLead(idx) {
 async function init() {
   overlay("Loading…");
   try {
-    const [layers, scen, prov, coast] = await Promise.all([
-      api("/state/layers"), api("/scenarios"), api("/provenance"), api("/coastline")]);
+    const [layers, scen, prov, coast, locs] = await Promise.all([
+      api("/state/layers"), api("/scenarios"), api("/provenance"), api("/coastline"),
+      api("/locations?limit=500")]);
     S.grid = layers.grid; S.leads = layers.leads_days || S.leads;
     S.layerNames = layers.layer_names || []; S.weights = layers.weights || {};
     S.scenarios = scen.scenarios; S.prov = prov; S.coastline = coast;
+    S.locations = locs.locations || [];
+    wireLocationSearch();
 
     $("badge-t0").textContent = `t0 ${prov.risk?.t0 || "—"}`;
     $("badge-model").textContent = `model ${prov.risk?.chosen_model || "—"}`;

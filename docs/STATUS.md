@@ -9,7 +9,7 @@ Legend: DONE · PARTIAL · TODO. One commit per task; update this file before ea
 | 2 | HONESTY: label live results "Live estimate (reduced-resolution bundle, no Monte-Carlo)"; MC stats only on cached presets | DONE | Metrics panel now carries a source tag (teal "cached preset · Monte-Carlo evaluated" / orange "live estimate · reduced-resolution bundle · no Monte-Carlo"); MC rows are replaced by an explanatory note for live routes; encounter probabilities never shown live. Verified in browser both paths. |
 | 3 | MAP: click start AND destination, draggable pins, swap button, route hover tooltips, same colors | DONE | `pickMode` state drives both pick buttons (crosshair cursor); start/goal pins drawn on canvas (teal start #4fd1c5 / white goal — route colors untouched); pins draggable (mousedown/move/up, click suppressed after drag, land warning on drop); "Swap start / destination" button; hover tooltip shows route name + cursor lat/lon + ≈km-along (haversine polyline sum, labelled ≈). Verified in browser: pick start, drag start pin onto land, swap, tooltip text. |
 | 4 | ERRORS: structured /plan errors {code,message,suggested_cell?}, nearest-navigable suggestion, "Accept suggested point" button | DONE | Infeasible payloads now carry `error: {code: start/goal/points_not_navigable \| unroutable, message, suggested_cell?, suggested_cells?}` (old top-level fields kept for compatibility). UI shows the code, renders "Accept suggested start/goal (lat, lon)" buttons that fill the fields and replan; snapped points now visibly update the input fields ("start moved to nearest navigable water"). Known data artifact (pre-existing, documented): a few isolated land-mask holes near the pole (e.g. -84,45) are statically "navigable" but unreachable — accepting such a suggestion honestly fails with code `unroutable`; proper fix = coastline raster cleanup + bundle rebuild, out of scope. Verified in browser (both paths) + pytest EXIT=0. |
-| 5 | AUTOCOMPLETE via GET /locations; add Hobart, Cape Town, Punta Arenas, Christchurch (uncertain flag); mark/hide locations north of 60°S | PARTIAL | /locations + config/locations.yaml done (~38 entries). Missing: the 4 gateway ports, north-of-60 hiding, UI autocomplete. |
+| 5 | AUTOCOMPLETE via GET /locations; add Hobart, Cape Town, Punta Arenas, Christchurch (uncertain flag); mark/hide locations north of 60°S | DONE | UI fetches `/locations?limit=500` once at startup and populates a native datalist ("Location search" input in Voyage panel) with an "apply to start/destination" selector. Every option is marked honestly: "· coords uncertain" (per-entry `uncertain` flag) and "· north of 60°S (outside grid)". All four gateway ports added to config/locations.yaml as `type: port` with `uncertain: true` and approximate coords; north-of-60 selection sets fields but warns it is outside the modelled grid (planner rejects it with the honest 422/validation). Existing north-of-60 entries (Narsaq, Cape Horn, Cape Agulhas, Drake Passage North) get the same marking — chose marking over hiding so gateway ports remain visible reference points. Verified in browser: Hobart (outside grid) + McMurdo (in-grid) selections. |
 | 6 | OFFLINE: service worker caching bundle, online/offline badge, network-disabled test | TODO | |
 | 7 | AVOID-AREA: optional blocked_cells in /plan, "Avoid this area" UI, test route changes | TODO | |
 | 8 | FIXTURES+BENCH: 4 scenarios to ps59/tests/fixtures/, stop pytest writing report files, benchmark_plan.py 12+ seeded pairs incl. long routes, honest p50/p95 + infeasibles | PARTIAL | scripts/benchmark_plan.py exists (old form, writes JSON to repo root — root JSONs now gitignored). |
@@ -22,6 +22,38 @@ Legend: DONE · PARTIAL · TODO. One commit per task; update this file before ea
 - Departure date unsupported by planner (fixed t0) — document, don't fake.
 - `make test` ≡ `python -m pytest` (make absent locally).
 
-## Manual test checklist (after Task 5)
-See docs/DEMO.md once written; until then: plan custom route, preset route, map
-click pick, vessel switch, land-point error, export download, 1280×720 layout.
+## Manual test checklist (after Task 5) — for the human takeover reviewer
+Start the server: `python -m ps59.demo --offline --no-open`, open
+`http://127.0.0.1:8059/` in a browser at ~1280×720.
+
+1. **Preset demo**: pick each of the 4 scenarios; feasible ones show a route,
+   teal "cached preset · Monte-Carlo evaluated" tag and MC rows; the
+   infeasible one shows its failure honestly.
+2. **Custom route**: type start -61, -50 and destination -67, -68, compute →
+   orange "live estimate · reduced-resolution bundle · no Monte-Carlo" tag,
+   no MC rows, 3 routes drawn (colors unchanged), explanation text, export
+   button enabled; downloaded JSON has a demo disclaimer.
+3. **Vessel class**: switch vessel to the icebreaker and recompute the same
+   pair → metrics change; a pair infeasible for PC5 (e.g. into the July
+   Weddell sea-ice, goal -70.5, -20) should succeed for the icebreaker.
+4. **Map pick**: "Pick start on map" → click water (crosshair cursor) →
+   fields fill; same for destination. Pins render (teal start / white goal).
+5. **Drag pins**: drag either pin (grab cursor) → fields follow live; drop on
+   land → warning that planning will snap; the follow-up plan visibly moves
+   the field to the snapped water cell ("moved to nearest navigable water").
+6. **Swap**: "Swap start / destination" exchanges both field pairs.
+7. **Hover tooltip**: hover any route → tooltip with route name, cursor
+   lat/lon and ≈km along route (≈ because it is a polyline great-circle sum).
+8. **Land point + Accept suggestion**: start -81, 30 / goal -80, 40, compute →
+   structured error shown with code (e.g. goal_not_navigable) and an
+   "Accept suggested goal (lat, lon)" button; clicking fills + replans.
+   Note: a suggestion can itself be unroutable (mask holes near the pole,
+   e.g. -84, 45) and then fails honestly with code `unroutable` — known
+   pre-existing coastline-raster artifact.
+9. **Location search**: type "Hob" → "Hobart (AU) · coords uncertain ·
+   north of 60°S (outside grid)"; selecting it fills the fields, explains
+   approximate coords and warns it is outside the grid. Select McMurdo as
+   destination (in-grid) → no warning. Cape Town / Punta Arenas /
+   Christchurch / Lyttelton all present and marked the same way.
+10. **Layout**: 1280×720 without scrolling; no external network requests
+    (bundle + UI served same-origin only).
