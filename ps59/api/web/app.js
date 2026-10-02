@@ -255,7 +255,7 @@ function applyLivePlan(result) {
                   vessel_class: result.vessel_class, waypoints: result.export_recommended };
   $("download-waypoints").disabled = false;
   $("export-status").textContent = "Live recommended route ready for the simulated export.";
-  stat.textContent = "Live estimate computed"; stat.className = "status ok";
+  stat.textContent = "Live estimate — reduced-resolution bundle, no Monte-Carlo"; stat.className = "status ok";
   $("why-text").textContent = result.explanation || "";
   renderMetrics(result.metrics);
   const moved = [];
@@ -294,20 +294,29 @@ function downloadWaypoints() {
 
 // ---- panels -----------------------------------------------------------------
 function renderMetrics(m) {
-  const ht = $("headline-table"), st = $("secondary-table");
+  const ht = $("headline-table"), st = $("secondary-table"), src = $("metrics-source");
   if (!m || !m.feasible) {
+    src.hidden = true;
     ht.innerHTML = `<tr><td>status</td><td class="cost">infeasible</td></tr>`;
     st.innerHTML = ""; $("metrics-caveat").textContent = m ? (m.failure || "") : "";
     return;
   }
   const h = m.headline, s = m.secondary;
+  const hasMC = h.p_encounter_shortest !== null && h.p_encounter_shortest !== undefined;
+  src.hidden = false;
+  src.textContent = hasMC ? "cached preset · Monte-Carlo evaluated"
+                          : "live estimate · reduced-resolution bundle · no Monte-Carlo";
+  src.className = hasMC ? "tag" : "tag secondary";
   const ciTxt = h.p_reduction_ci ? ` [${fmt(h.p_reduction_ci[0], 3)}, ${fmt(h.p_reduction_ci[1], 3)}]` : "";
   const win = (h.p_reduction_ci && h.p_reduction_ci[0] > 0) ? "win" : "";
-  ht.innerHTML = `
-    <tr><th></th><th>shortest</th><th>recomm.</th></tr>
+  const mcRows = hasMC ? `
     <tr><td>P(≥1 encounter)</td><td>${fmt(h.p_encounter_shortest, 3)}</td><td>${fmt(h.p_encounter_recommended, 3)}</td></tr>
     <tr><td>Δ enc-prob</td><td colspan="2" class="${win}">${fmt(h.p_reduction, 3)}${ciTxt}</td></tr>
-    <tr><td>exp. encounters</td><td>${fmt(h.expected_enc_shortest, 2)}</td><td>${fmt(h.expected_enc_recommended, 2)}</td></tr>
+    <tr><td>exp. encounters</td><td>${fmt(h.expected_enc_shortest, 2)}</td><td>${fmt(h.expected_enc_recommended, 2)}</td></tr>` : `
+    <tr><td>encounter stats</td><td colspan="2" class="notemc">Monte-Carlo encounter probabilities are pre-computed for the four cached preset routes only — never estimated live.</td></tr>`;
+  ht.innerHTML = `
+    <tr><th></th><th>shortest</th><th>recomm.</th></tr>
+    ${mcRows}
     <tr><td>mean cell risk</td><td>${fmt(h.mean_risk_shortest, 3)}</td><td>${fmt(h.mean_risk_recommended, 3)}</td></tr>
     <tr><td>max cell risk</td><td>${fmt(h.max_risk_shortest, 3)}</td><td>${fmt(h.max_risk_recommended, 3)}</td></tr>
     <tr><td>added time (h)</td><td colspan="2" class="cost">${fmt(h.added_time_h, 1)}</td></tr>
@@ -342,7 +351,8 @@ async function selectScenario(id, populateVoyage = true) {
     $("export-status").textContent = S.waypoints ? "Recommended route is ready for the simulated export." : "Export unavailable: no feasible recommended route.";
     const feasible = metrics.feasible;
     const stat = $("scenario-status");
-    stat.textContent = feasible ? "Feasible — cached route loaded" : "Infeasible for this vessel";
+    stat.textContent = feasible ? "Cached preset — validated route (Monte-Carlo evaluated)"
+                                : "Infeasible for this vessel";
     stat.className = "status " + (feasible ? "ok" : "bad");
     $("why-text").textContent = explain.explanation ||
       (feasible ? "No detour needed." : (explain.failure || "No feasible route."));

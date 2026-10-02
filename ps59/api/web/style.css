@@ -161,6 +161,8 @@ table.metrics td:nth-child(2):not([colspan]):not(.win):not(.cost) {
 table.metrics tr:last-child td { border-bottom: 0; }
 table.metrics .win { color: var(--route-rc); font-weight: 600; }
 table.metrics .cost { color: var(--warn); }
+table.metrics td.notemc { text-align: left; color: var(--muted); font-size: 10.5px;
+  line-height: 1.45; white-space: normal; }
 
 /* ---- footer: the honest line, kept exactly, said quietly ---------------- */
 #footer { display: flex; align-items: center; justify-content: space-between;
