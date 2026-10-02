@@ -232,6 +232,7 @@ async function activateVoyage() {
 }
 async function planLive(start, goal, vessel, landWarn) {
   const btn = $("plan-voyage"); btn.disabled = true;
+  $("accept-suggestions").innerHTML = "";
   setVoyageValidation(landWarn
     ? `${landWarn} Planning anyway — the planner will snap to the nearest navigable water.`
     : "Computing live route with the A* planner…", true);
@@ -245,6 +246,22 @@ async function planLive(start, goal, vessel, landWarn) {
     setVoyageValidation(e.message, false);
   } finally { btn.disabled = false; }
 }
+function showAcceptSuggestions(error) {
+  const box = $("accept-suggestions");
+  const cells = error.suggested_cells || (error.suggested_cell ? [error.suggested_cell] : []);
+  box.innerHTML = "";
+  for (const c of cells) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = `Accept suggested ${c.point} (${c.lat}, ${c.lon})`;
+    b.addEventListener("click", () => {
+      setField(`${c.point}-lat`, c.lat); setField(`${c.point}-lon`, c.lon);
+      box.innerHTML = "";
+      activateVoyage();
+    });
+    box.appendChild(b);
+  }
+}
 function applyLivePlan(result) {
   const stat = $("scenario-status");
   $("scenario-desc").textContent = "";
@@ -252,16 +269,21 @@ function applyLivePlan(result) {
     S.routes = null; S.waypoints = null;
     $("download-waypoints").disabled = true;
     $("export-status").textContent = "Export unavailable: live plan infeasible.";
-    const detail = result.failure +
-      (result.start_suggested ? ` Start suggestion: ${result.start_suggested.lat}, ${result.start_suggested.lon}.` : "") +
-      (result.goal_suggested ? ` Destination suggestion: ${result.goal_suggested.lat}, ${result.goal_suggested.lon}.` : "");
-    $("why-text").textContent = detail;
+    const err = result.error || { code: "infeasible", message: result.failure || "No feasible route." };
+    const detail = err.message + ((err.suggested_cell || err.suggested_cells)
+      ? " A nearby navigable point is suggested below — accept it to replan." : "");
+    $("why-text").textContent = `${detail} (${err.code})`;
     stat.textContent = "Live plan infeasible"; stat.className = "status bad";
-    renderMetrics({ feasible: false, failure: result.failure });
+    renderMetrics({ feasible: false, failure: detail });
     setVoyageValidation(detail, false);
+    showAcceptSuggestions(err);
     overlay(detail, "Live plan infeasible");
     draw(); return;
   }
+  // Reflect any snap-to-water in the inputs themselves, so pins match the route
+  // ends and the move is visible rather than silent.
+  if (result.start_snapped_to) { setField("start-lat", result.start_snapped_to[0]); setField("start-lon", result.start_snapped_to[1]); }
+  if (result.goal_snapped_to) { setField("goal-lat", result.goal_snapped_to[0]); setField("goal-lon", result.goal_snapped_to[1]); }
   S.scenarioId = null; S.routes = result.routes_geo || {};
   S.waypoints = { scenario_id: null, route_variant: "recommended (live)",
                   vessel_class: result.vessel_class, waypoints: result.export_recommended };

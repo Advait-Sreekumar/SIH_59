@@ -161,6 +161,13 @@ def test_plan_rejects_land_point_with_suggestion(client):
     if "start_suggested" in j:
         assert -90 <= j["start_suggested"]["lat"] <= -60
         assert -180 <= j["start_suggested"]["lon"] <= 180
+    err = j["error"]
+    assert err["code"] in ("start_not_navigable", "goal_not_navigable", "points_not_navigable")
+    assert err["message"]
+    if "suggested_cell" in err:
+        assert err["suggested_cell"]["point"] in ("start", "goal")
+        assert -90 <= err["suggested_cell"]["lat"] <= -60
+        assert -180 <= err["suggested_cell"]["lon"] <= 180
 
 
 def test_plan_rejects_out_of_grid_latitude(client):

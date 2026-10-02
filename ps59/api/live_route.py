@@ -185,12 +185,14 @@ def plan_voyage(bundle: Bundle, start_ll: tuple[float, float], goal_ll: tuple[fl
     # Enhanced error handling with nearest navigable suggestions
     if s2 is None or g2 is None:
         error_details = {"feasible": False}
+        suggestions = []
         if s2 is None:
             s_suggest = graph.nearest_navigable(*s_cell, max_ring=50)
             if s_suggest:
                 s_lat, s_lon = rf.latlon_of(*s_suggest)
                 error_details["start_error"] = "start point is on land or ice-shelf"
                 error_details["start_suggested"] = {"lat": round(s_lat, 5), "lon": round(s_lon, 5)}
+                suggestions.append({"point": "start", "lat": round(s_lat, 5), "lon": round(s_lon, 5)})
             else:
                 error_details["start_error"] = "start point has no navigable water within search radius"
         if g2 is None:
@@ -199,9 +201,21 @@ def plan_voyage(bundle: Bundle, start_ll: tuple[float, float], goal_ll: tuple[fl
                 g_lat, g_lon = rf.latlon_of(*g_suggest)
                 error_details["goal_error"] = "goal point is on land or ice-shelf"
                 error_details["goal_suggested"] = {"lat": round(g_lat, 5), "lon": round(g_lon, 5)}
+                suggestions.append({"point": "goal", "lat": round(g_lat, 5), "lon": round(g_lon, 5)})
             else:
                 error_details["goal_error"] = "goal point has no navigable water within search radius"
 
+        code = ("start_not_navigable" if s2 is None and g2 is not None else
+                "goal_not_navigable" if s2 is not None and g2 is None else
+                "points_not_navigable")
+        parts = [error_details[k] for k in ("start_error", "goal_error") if k in error_details]
+        structured = {"code": code, "message": "; ".join(parts) or
+                      "One or both points are not within reach of navigable water"}
+        if suggestions:
+            structured["suggested_cell"] = suggestions[0]
+            if len(suggestions) > 1:
+                structured["suggested_cells"] = suggestions
+        error_details["error"] = structured
         error_details["failure"] = "One or both points are not within reach of navigable water"
         return error_details
 
@@ -217,8 +231,10 @@ def plan_voyage(bundle: Bundle, start_ll: tuple[float, float], goal_ll: tuple[fl
     recommended = routes[rec_lam]
     if not (shortest.feasible and recommended.feasible):
         bad = shortest if not shortest.feasible else recommended
+        message = f"no feasible route for vessel '{vessel_class}' ({bad.note})"
         return {"feasible": False,
-                "failure": f"no feasible route for vessel '{vessel_class}' ({bad.note})"}
+                "failure": message,
+                "error": {"code": "unroutable", "message": message}}
 
     base_r = shortest.risk_exposure
     red = 100.0 * (base_r - recommended.risk_exposure) / base_r if base_r > 1e-9 else 0.0
