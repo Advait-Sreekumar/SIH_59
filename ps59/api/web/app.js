@@ -340,8 +340,9 @@ function onMapClick(event) {
   const label = mode === "start" ? "Starting position" : "Destination";
   setField(`${prefix}-lat`, p.lat); setField(`${prefix}-lon`, p.lon);
   updatePlanButton();
-  const warn = validatePoint(p, label); `${warn} Planning will snap to the nearest navigable water.`
-                           : `${label} picked on map — compute the route.`, !warn);
+  const warn = validatePoint(p, label);
+  setStatus(warn ? `${warn} Planning will snap to the nearest navigable water.`
+                 : `${label} picked on map — compute the route.`, !warn);
   hideTooltip(); draw();
 }
 function pinPoints() {

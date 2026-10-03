@@ -20,11 +20,13 @@
   --risk: #ff5a4d; --route-sh: #7f9cf5; --route-rc: #48bb78; --berg: #ffd479;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; padding: 0; }
 body {
   background: var(--bg); color: var(--ink); overflow: hidden;
   font: 13px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  display: grid; grid-template-rows: 1fr 28px; height: 100vh;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100dvh;
 }
 ::selection { background: rgba(79, 209, 197, .28); }
 :focus-visible { outline: 2px solid rgba(79, 209, 197, .8); outline-offset: 2px; }
@@ -167,7 +169,7 @@ table.metrics td.notemc { text-align: left; color: var(--muted); font-size: 10.5
 #footer { display: flex; align-items: center; justify-content: space-between;
   gap: 16px; padding: 0 16px; background: var(--panel2);
   border-top: 1px solid var(--line); font-size: 11px; color: var(--muted);
-  white-space: nowrap; }
+  white-space: nowrap; height: 28px; }
 #footer-text { flex: none; }
 #footer .muted { color: var(--faint); font-size: 10.5px; min-width: 0;
   overflow: hidden; text-overflow: ellipsis;

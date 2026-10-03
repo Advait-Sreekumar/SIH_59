@@ -3,7 +3,7 @@
 // is a POST to the LOCAL server on this machine and is never cached here.
 //
 // Bump VERSION when the bundle or web assets change so old caches are dropped.
-const VERSION = "ps59-v1";
+const VERSION = "ps59-v3";
 const SHELL = ["/", "/index.html", "/style.css", "/app.js", "/proj3031.js"];
 // Every bundle-backed GET the UI can issue (leads match app.js S.leads).
 // /plan is a POST — deliberately absent: planning always hits the local server.
@@ -45,14 +45,35 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;                       // POST /plan etc. pass through
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;        // never touch other hosts
+
+  const isShell = SHELL.some((p) => url.pathname === p || url.pathname === "/");
+
   e.respondWith((async () => {
-    const hit = await caches.match(req);
-    if (hit) return hit;                                  // offline-capable replay
-    const resp = await fetch(req);
-    if (resp.ok) {
-      const cache = await caches.open(VERSION);
-      cache.put(req, resp.clone());                       // populate for later offline use
+    if (isShell) {
+      // Network-first for app shell: always try to get fresh assets.
+      // On failure (offline), serve from cache so the app still boots.
+      try {
+        const resp = await fetch(req);
+        if (resp.ok) {
+          const cache = await caches.open(VERSION);
+          cache.put(req, resp.clone());                   // keep cache warm
+        }
+        return resp;
+      } catch (_) {
+        const hit = await caches.match(req);
+        if (hit) return hit;
+        throw _;
+      }
+    } else {
+      // Cache-first for data / bundle endpoints (large blobs, rarely change).
+      const hit = await caches.match(req);
+      if (hit) return hit;
+      const resp = await fetch(req);
+      if (resp.ok) {
+        const cache = await caches.open(VERSION);
+        cache.put(req, resp.clone());                     // populate for offline use
+      }
+      return resp;
     }
-    return resp;
   })());
 });
