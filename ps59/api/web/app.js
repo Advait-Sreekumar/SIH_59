@@ -653,6 +653,7 @@ async function init() {
     await loadRisk(currentLead());
     const f = await api(`/forecasts?lead=${currentLead()}`); S.bergs = f.bergs || [];
     overlay(null);
+    requestAnimationFrame(draw);   // defer until layout is painted
     renderEmptyMetrics();
     window.__PS59_BOOTED = true;   // test hook: initial render complete
     warmSwCache();

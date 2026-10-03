@@ -111,3 +111,38 @@ def test_offline_service_worker_badge_and_no_external_hosts(server):
     assert not blocked_external, f"external requests attempted: {blocked_external[:5]}"
     external = sorted({u for u in seen if urlparse(u).hostname not in _LOCAL})
     assert not external, f"external hosts contacted: {external[:5]}"
+
+
+def test_layout_canvas_height_and_footer_position(server):
+    """Guard against the header-removal regression: canvas must be visible and
+    the footer must be at the bottom of the viewport, not floating mid-screen."""
+    pw = pytest.importorskip("playwright.sync_api")
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
+            _boot(page, server)
+
+            canvas_h = page.evaluate(
+                "document.getElementById('map').getBoundingClientRect().height")
+            assert canvas_h > 400, (
+                f"Map canvas height {canvas_h}px is too small — layout likely squashed")
+
+            footer_bottom = page.evaluate(
+                "document.getElementById('footer').getBoundingClientRect().bottom")
+            assert abs(footer_bottom - 720) < 4, (
+                f"Footer bottom {footer_bottom}px is not at viewport bottom (720px)")
+
+            # No panel should have zero height (sidebar or metrics panel collapsed)
+            for panel_id in ("sidebar", "metrics-panel"):
+                h = page.evaluate(
+                    f"document.getElementById('{panel_id}').getBoundingClientRect().height")
+                assert h > 200, (
+                    f"#{panel_id} height {h}px — panel likely collapsed")
+
+            # Compute button must be disabled on empty boot
+            disabled = page.evaluate(
+                "document.getElementById('plan-voyage').disabled")
+            assert disabled, "Compute button should be disabled until coords are set"
+        finally:
+            browser.close()
