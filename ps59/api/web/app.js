@@ -195,6 +195,13 @@ function validatePoint(point, label) {
     return `${label}: this cell is at or above the planner's hard risk cap.`;
   return null;
 }
+function hasCoords() {
+  const v = (id) => $(id).value.trim();
+  return v("start-lat") !== "" && v("start-lon") !== "" &&
+         v("goal-lat") !== "" && v("goal-lon") !== "";
+}
+function updatePlanButton() { $("plan-voyage").disabled = !hasCoords(); }
+
 function setVoyageValidation(message, ok) {
   const target = $("voyage-validation"); target.textContent = message || "";
   target.className = message ? `status ${ok ? "ok" : "bad"}` : "status";
@@ -205,6 +212,7 @@ function setVoyageFromScenario(scenario) {
   setField("goal-lat", scenario.goal_latlon[0]); setField("goal-lon", scenario.goal_latlon[1]);
   $("vessel-select").value = scenario.vessel_class;
   setVoyageValidation("", false);
+  updatePlanButton();
 }
 function samePoint(a, b) { return Math.abs(a.lat - b[0]) < 0.001 && Math.abs(a.lon - b[1]) < 0.001; }
 function outOfGrid(point, label) {
@@ -260,6 +268,7 @@ function showAcceptSuggestions(error) {
     b.textContent = `Accept suggested ${c.point} (${c.lat}, ${c.lon})`;
     b.addEventListener("click", () => {
       setField(`${c.point}-lat`, c.lat); setField(`${c.point}-lon`, c.lon);
+      updatePlanButton();
       box.innerHTML = "";
       activateVoyage();
     });
@@ -308,6 +317,7 @@ function useBrowserLocation() {
   $("location-message").textContent = "Requesting device location permission…";
   navigator.geolocation.getCurrentPosition((position) => {
     setField("start-lat", position.coords.latitude); setField("start-lon", position.coords.longitude);
+    updatePlanButton();
     $("location-message").textContent = `Detected ${position.coords.latitude.toFixed(5)}°, ${position.coords.longitude.toFixed(5)}°. Confirm it or switch to a manual Antarctic grid position; this desktop demo will usually detect a location outside Antarctica.`;
     setVoyageValidation(validatePoint(coordFromFields("start"), "Detected position") || "Detected position is within the modeled grid.", !validatePoint(coordFromFields("start"), "Detected position"));
   }, () => { $("location-message").textContent = "Location permission was denied or unavailable. Enter the starting position manually."; }, { enableHighAccuracy: false, timeout: 10000 });
@@ -329,8 +339,8 @@ function onMapClick(event) {
   const prefix = mode === "start" ? "start" : "goal";
   const label = mode === "start" ? "Starting position" : "Destination";
   setField(`${prefix}-lat`, p.lat); setField(`${prefix}-lon`, p.lon);
-  const warn = validatePoint(p, label);
-  setVoyageValidation(warn ? `${warn} Planning will snap to the nearest navigable water.`
+  updatePlanButton();
+  const warn = validatePoint(p, label); `${warn} Planning will snap to the nearest navigable water.`
                            : `${label} picked on map — compute the route.`, !warn);
   hideTooltip(); draw();
 }
@@ -379,12 +389,14 @@ function onMapMouseUp() {
   setVoyageValidation(warn ? `${warn} Planning will snap to the nearest navigable water.`
                            : `${label} moved — compute the route to update.`, !warn);
   draw();
+  updatePlanButton();
 }
 function swapPoints() {
   const s = coordFromFields("start"), g = coordFromFields("goal");
   setField("start-lat", g.lat); setField("start-lon", g.lon);
   setField("goal-lat", s.lat); setField("goal-lon", s.lon);
   setVoyageValidation("Swapped start and destination — compute the route.", true);
+  updatePlanButton();
   draw();
 }
 function haversineKm(a, b) {   // a, b = [lon, lat]
@@ -432,6 +444,17 @@ function downloadWaypoints() {
 }
 
 // ---- panels -----------------------------------------------------------------
+function renderEmptyMetrics() {
+  $("headline-table").innerHTML = "";
+  $("secondary-table").innerHTML = "";
+  $("metrics-caveat").textContent = "";
+  $("why-text").textContent = "Select a scenario or enter coordinates to compute a route.";
+  $("metrics-source").hidden = true;
+  $("scenario-status").textContent = "";
+  $("scenario-desc").textContent = "";
+  $("download-waypoints").disabled = true;
+  $("export-status").textContent = "";
+}
 function renderMetrics(m) {
   const ht = $("headline-table"), st = $("secondary-table"), src = $("metrics-source");
   if (!m || !m.feasible) {
@@ -480,6 +503,7 @@ function locationLabel(loc) {
 function applyLocation(loc) {
   const target = $("location-target").value;
   setField(`${target}-lat`, loc.lat); setField(`${target}-lon`, loc.lon);
+  updatePlanButton();
   const label = target === "start" ? "Starting position" : "Destination";
   const parts = [`${loc.name} — ${loc.region} · ${loc.type}`];
   if (loc.uncertain) parts.push("coordinates are approximate");
@@ -574,16 +598,16 @@ async function init() {
     S.locations = locs.locations || [];
     wireLocationSearch();
 
-    $("badge-t0").textContent = `t0 ${prov.risk?.t0 || "—"}`;
-    $("badge-model").textContent = `model ${prov.risk?.chosen_model || "—"}`;
     $("footer-text").textContent = prov.footer || $("footer-text").textContent;
     const st = prov.state || {};
     $("provenance-text").textContent =
       `SIC ${st.sic || "NSIDC CDR"} · currents ${st.currents || "GLORYS12 (climatology)"} · seed ${prov.seed}`;
 
     const sel = $("scenario-select");
-    sel.innerHTML = S.scenarios.map((s) =>
-      `<option value="${s.id}">${s.id}${s.feasible === false ? " (infeasible)" : ""}</option>`).join("");
+    sel.innerHTML = "<option value=\'\'>— choose a preset —</option>" +
+      S.scenarios.map((s) =>
+        `<option value="${s.id}">${s.id}${s.feasible === false ? " (infeasible)" : ""}</option>`).join("");
+    sel.value = "";
     const vessels = [...new Set(S.scenarios.map((s) => s.vessel_class))];
     $("vessel-select").innerHTML = vessels.map((v) => `<option value="${v}">${v}</option>`).join("");
     const slider = $("lead-slider");
@@ -591,8 +615,23 @@ async function init() {
     S.leadIdx = Math.min(3, S.leads.length - 1); slider.value = String(S.leadIdx);
     $("lead-label").textContent = `+${currentLead()} days`;
 
-    sel.addEventListener("change", () => selectScenario(sel.value));
+    sel.addEventListener("change", () => {
+      $("load-preset").disabled = !sel.value;
+      $("preset-loaded-note").hidden = true;
+    });
     slider.addEventListener("input", () => setLead(Number(slider.value)));
+    $("load-preset").addEventListener("click", async () => {
+      const sel = $("scenario-select");
+      if (!sel.value) return;
+      setVoyageFromScenario(S.scenarios.find((s) => s.id === sel.value) || {});
+      updatePlanButton();
+      const note = $("preset-loaded-note");
+      note.textContent = "Loaded preset — coordinates replaced.";
+      note.hidden = false;
+      await selectScenario(sel.value, false);
+    });
+    ["start-lat","start-lon","goal-lat","goal-lon"].forEach((id) =>
+      $(id).addEventListener("input", updatePlanButton));
     $("plan-voyage").addEventListener("click", activateVoyage);
     $("use-location").addEventListener("click", useBrowserLocation);
     $("pick-start").addEventListener("click", () => setPickMode("start"));
@@ -614,7 +653,7 @@ async function init() {
     await loadRisk(currentLead());
     const f = await api(`/forecasts?lead=${currentLead()}`); S.bergs = f.bergs || [];
     overlay(null);
-    await selectScenario(S.scenarios[0].id);
+    renderEmptyMetrics();
     window.__PS59_BOOTED = true;   // test hook: initial render complete
     warmSwCache();
   } catch (e) {

@@ -7,21 +7,6 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header id="topbar">
-    <div class="brand">
-      <span class="logo">PS59</span>
-      <span class="subtitle">Antarctic Iceberg Trajectory &amp; Navigation Decision Support</span>
-    </div>
-    <div id="badges" class="badges">
-      <span class="badge" id="badge-t0">t0 —</span>
-      <span class="badge" id="badge-model">model —</span>
-      <span class="badge" id="badge-seed">seed 59</span>
-      <span class="badge warn" id="badge-scope">0.25&deg; grid · strategic only</span>
-      <span class="badge warn" id="badge-offline" hidden
-            title="No internet detected. The page and the cached demo bundle are served by the on-device service worker; route planning still calls the local server on this machine.">OFFLINE &middot; cached bundle</span>
-    </div>
-  </header>
-
   <main id="layout">
     <aside id="sidebar">
       <section class="panel">
@@ -49,12 +34,16 @@
         <button id="swap-points" type="button">Swap start / destination</button>
         <p id="voyage-validation" class="status"></p>
         <div id="accept-suggestions"></div>
-        <button id="plan-voyage" class="primary" type="button">Compute route for this voyage</button>
+        <button id="plan-voyage" class="primary" type="button" disabled>Compute route for this voyage</button>
       </section>
 
       <section class="panel">
-        <h2>Scenario</h2>
-        <select id="scenario-select" aria-label="Cached scenario"></select>
+        <h2>Quick demo presets</h2>
+        <select id="scenario-select" aria-label="Cached scenario">
+          <option value="">— choose a preset —</option>
+        </select>
+        <button id="load-preset" type="button" disabled>Load preset</button>
+        <p id="preset-loaded-note" class="muted tiny" hidden></p>
         <p id="scenario-desc" class="muted"></p>
         <p id="scenario-status" class="status"></p>
       </section>
@@ -110,6 +99,8 @@
   <footer id="footer">
     <span id="footer-text">Strategic advice on a 0.25&deg; grid, not certified navigation.</span>
     <span id="provenance-text" class="muted"></span>
+    <span class="badge warn" id="badge-offline" hidden
+          title="No internet detected. The page and the cached demo bundle are served by the on-device service worker; route planning still calls the local server on this machine.">OFFLINE &middot; cached bundle</span>
   </footer>
 
   <script src="proj3031.js"></script>
