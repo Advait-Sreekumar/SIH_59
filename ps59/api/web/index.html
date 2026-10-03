@@ -17,6 +17,8 @@
       <span class="badge" id="badge-model">model —</span>
       <span class="badge" id="badge-seed">seed 59</span>
       <span class="badge warn" id="badge-scope">0.25&deg; grid · strategic only</span>
+      <span class="badge warn" id="badge-offline" hidden
+            title="No internet detected. The page and the cached demo bundle are served by the on-device service worker; route planning still calls the local server on this machine.">OFFLINE &middot; cached bundle</span>
     </div>
   </header>
 
@@ -112,5 +114,15 @@
 
   <script src="proj3031.js"></script>
   <script src="app.js"></script>
+  <script>
+    // Offline support: cache shell + bundle-backed GETs after first load.
+    // No-op on browsers without service workers; failures stay on the console.
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("sw.js")
+          .catch((e) => console.warn("service worker registration failed:", e));
+      });
+    }
+  </script>
 </body>
 </html>

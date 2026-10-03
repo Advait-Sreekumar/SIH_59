@@ -13,7 +13,9 @@ const S = {                    // app state
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x)) ? "—" : Number(x).toFixed(d);
 
+const fetchedGetUrls = new Set();   // every same-origin GET the app issued (SW warm-up)
 async function api(path, opts) {
+  if (!opts || !opts.method) fetchedGetUrls.add(path);
   const r = await fetch(path, { headers: { "Accept": "application/json" }, ...opts });
   if (!r.ok) {
     const b = await r.json().catch(() => ({}));
@@ -242,8 +244,10 @@ async function planLive(start, goal, vessel, landWarn) {
       body: JSON.stringify({ start, goal, vessel_class: vessel }) });
     applyLivePlan(result);
   } catch (e) {
-    overlay(`Route planning failed (${e.status || ""}). ${e.message}`, "Error");
-    setVoyageValidation(e.message, false);
+    const msg = e.status ? e.message
+      : "Cannot reach the local planner service — is the server running? The app itself is offline-capable; only POST /plan needs this machine's local server.";
+    overlay(`Route planning failed${e.status ? ` (${e.status})` : ""}. ${msg}`, "Error");
+    setVoyageValidation(msg, false);
   } finally { btn.disabled = false; }
 }
 function showAcceptSuggestions(error) {
@@ -263,6 +267,7 @@ function showAcceptSuggestions(error) {
   }
 }
 function applyLivePlan(result) {
+  window.__PS59_LAST_PLAN = result;   // test hook: last /plan response (feasible or not)
   const stat = $("scenario-status");
   $("scenario-desc").textContent = "";
   if (!result.feasible) {
@@ -540,8 +545,25 @@ async function setLead(idx) {
 }
 
 // ---- init -------------------------------------------------------------------
+function updateOfflineBadge() { $("badge-offline").hidden = navigator.onLine; }
+window.addEventListener("online", updateOfflineBadge);
+window.addEventListener("offline", updateOfflineBadge);
+
+// Boot fetches can race first-time SW registration; once the worker controls
+// this page, hand it the exact GETs used so the next offline load replays them.
+function warmSwCache() {
+  const ctl = navigator.serviceWorker && navigator.serviceWorker.controller;
+  if (ctl && fetchedGetUrls.size) {
+    ctl.postMessage({ type: "warm", urls: [...fetchedGetUrls] });
+  }
+}
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("controllerchange", warmSwCache);
+}
+
 async function init() {
   overlay("Loading…");
+  updateOfflineBadge();
   try {
     const [layers, scen, prov, coast, locs] = await Promise.all([
       api("/state/layers"), api("/scenarios"), api("/provenance"), api("/coastline"),
@@ -593,6 +615,8 @@ async function init() {
     const f = await api(`/forecasts?lead=${currentLead()}`); S.bergs = f.bergs || [];
     overlay(null);
     await selectScenario(S.scenarios[0].id);
+    window.__PS59_BOOTED = true;   // test hook: initial render complete
+    warmSwCache();
   } catch (e) {
     overlay(e.status === 503
       ? "The demo bundle is not built. Run <code>python -m ps59.demo.build_bundle</code> then reload."

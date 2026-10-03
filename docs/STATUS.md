@@ -19,7 +19,7 @@ Legend: DONE · PARTIAL · TODO. One commit per task; update this file before ea
    so no routable suggestion is offered"). Accept now always replans feasible
    (verified by 235-point land sweep + tests). |
 | 5 | AUTOCOMPLETE via GET /locations; add Hobart, Cape Town, Punta Arenas, Christchurch (uncertain flag); mark/hide locations north of 60°S | DONE | UI fetches `/locations?limit=500` once at startup and populates a native datalist ("Location search" input in Voyage panel) with an "apply to start/destination" selector. Every option is marked honestly: "· coords uncertain" (per-entry `uncertain` flag) and "· north of 60°S (outside grid)". All four gateway ports added to config/locations.yaml as `type: port` with `uncertain: true` and approximate coords; north-of-60 selection sets fields but warns it is outside the modelled grid (planner rejects it with the honest 422/validation). Existing north-of-60 entries (Narsaq, Cape Horn, Cape Agulhas, Drake Passage North) get the same marking — chose marking over hiding so gateway ports remain visible reference points. Verified in browser: Hobart (outside grid) + McMurdo (in-grid) selections. |
-| 6 | OFFLINE: service worker caching bundle, online/offline badge, network-disabled test | TODO | |
+| 6 | OFFLINE: service worker caching bundle, online/offline badge, network-disabled test | DONE | `web/sw.js` (versioned cache `ps59-v1`, bump VERSION when bundle/assets change): precaches the shell + every bundle-backed GET the UI can issue (incl. all `/risk/{lead}`); cache-first + populate-on-miss for any same-origin GET; the page posts its actual fetch list on `controllerchange` so boot fetches that race first-time SW registration are covered too. POST `/plan` is never cached — the planner is the local server. Topbar badge `OFFLINE · cached bundle` driven by `navigator.onLine` + online/offline events. Automated proof: `ps59/tests/test_offline.py` (Playwright + Chromium; `pip install playwright` then `python -m playwright install chromium`) in two honest modes: strict `set_offline(True)` → reload boots shell+data from the SW cache with the badge shown (Chromium's offline emulation also cuts loopback, so `/plan` cannot run in this mode — the UI says so honestly), then "internet cut, loopback alive" (every non-localhost request aborted) → a live custom route still computes; asserts not one recorded request left 127.0.0.1/localhost. `python -m pytest ps59/tests -q` EXIT=0. |
 | 7 | AVOID-AREA: optional blocked_cells in /plan, "Avoid this area" UI, test route changes | TODO | |
 | 8 | FIXTURES+BENCH: 4 scenarios to ps59/tests/fixtures/, stop pytest writing report files, benchmark_plan.py 12+ seeded pairs incl. long routes, honest p50/p95 + infeasibles | PARTIAL | scripts/benchmark_plan.py exists (old form, writes JSON to repo root — root JSONs now gitignored). |
 | 9 | DOCS: README Mermaid diagram, docs/PITCH.md (3-min script, 5 slides, judge Q&A), docs/DEMO.md | PARTIAL | PHASE1_CACHED_VS_LIVE_REPORT.md + PHASE1_VESSEL_AND_DATE_LIMITATIONS.md exist. Departure date = documented limitation (planner has fixed t0; do NOT add a fake date control). |
@@ -30,6 +30,20 @@ Legend: DONE · PARTIAL · TODO. One commit per task; update this file before ea
 - demo_bundle/ (~1.57 MB) is committed and is the only data needed live.
 - Departure date unsupported by planner (fixed t0) — document, don't fake.
 - `make test` ≡ `python -m pytest` (make absent locally).
+
+## Offline manual check (Task 6)
+1. Run the app: `python -m ps59.demo --offline --no-open` → http://127.0.0.1:8059/
+   (first load online — this installs the service worker and warms its cache).
+2. DevTools → Network tab → Throttling → **Offline** → reload. The whole app
+   (shell + map data + scenarios) boots from the on-device cache and the orange
+   `OFFLINE · cached bundle` badge appears in the topbar.
+3. Compute a custom route (e.g. start -61.25, -50.5 → destination -63.25, -64.5).
+   - DevTools "Offline" is an *emulation*: it also cuts loopback, so `/plan`
+     shows "Cannot reach the local planner service" — a Chromium emulation
+     limitation, stated honestly in the UI, not an app bug.
+   - True no-internet check: disable Wi-Fi/unplug instead (loopback stays up)
+     → reload + compute works end-to-end. The automated test in
+     `ps59/tests/test_offline.py` proves both halves.
 
 ## Manual test checklist (after Task 5) — for the human takeover reviewer
 Start the server: `python -m ps59.demo --offline --no-open`, open
