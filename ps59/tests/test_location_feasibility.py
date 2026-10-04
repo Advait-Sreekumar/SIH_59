@@ -4,8 +4,9 @@ the PC5 class, not a frontend bug).
 
 Asserts, against the REAL modelled grid and planner:
 1. every curated location carries computed access flags (in_grid / on_land /
-   water_access) and the out-of-grid set is exactly the known gateway/reference
-   entries;
+   water_access) and NO location is outside the grid or flagged uncertain —
+   the cleanup removed every entry that was north of 60°S, uncertain, or not
+   coordinate-justified;
 2. every in-grid location snaps to navigable water in the main ocean
    component — the dropdown never offers an unplannable in-grid point;
 3. the reported regression pair (Drake Passage South -> McMurdo) is honestly
@@ -34,8 +35,7 @@ from ps59.route.speed import VesselSpeed
 
 PC5 = "PC5 ice-strengthened research/supply vessel (ASSUMPTION)"
 IB = "Polar-icebreaker class ~PC3 (ASSUMPTION)"
-OUT_OF_GRID = {"cape_agulhas", "cape_horn", "cape_town", "drake_passage_north",
-               "hobart", "lyttelton_christchurch", "narsaq", "punta_arenas"}
+OUT_OF_GRID: set[str] = set()   # cleanup removed every out-of-grid entry
 ANCHORS = ("drake_passage_south", "palmer", "sanmartin")
 MONO_SPOT_CHECKS = ("palmer", "rothera", "mcmurdo", "mawson", "syowa")
 

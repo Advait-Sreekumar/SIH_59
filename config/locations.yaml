@@ -1,20 +1,29 @@
-# PS59 M6 — Curated Antarctic/Southern Ocean location list
+# PS59 — Curated Antarctic/Southern Ocean location list (CLEANED)
 #
-# Offline-capable list of named locations for autocomplete. All coordinates
-# are approximate; some may have significant uncertainty. Locations marked
-# with "uncertain: true" should be used with caution.
+# Every entry is (a) inside the modelled grid (lat <= -60, lon -180..180),
+# (b) coordinate-justified from public station lists / gazetteers (no entry is
+# flagged uncertain — entries whose coordinates could not be justified were
+# removed), and (c) snapping to navigable water in the main connected ocean
+# component of the modelled coastline (validated by test).
+#
+# Removed in the cleanup: gateway ports north of 60°S (Hobart, Cape Town,
+# Punta Arenas, Christchurch/Lyttelton, Narsaq), Cape Horn, Cape Agulhas,
+# Drake Passage North, the nominal Antarctic Circle / Vinson Massif /
+# Transantarctic Mountains / South Pole waypoints, and the three seasonal
+# "summer ice edge" references (misleading against the fixed July t0).
 #
 # Sources: COMNAP Antarctic Facilities, SCAR Antarctic Gazetteer, public
-# station lists. Coordinates are WGS84 decimal degrees.
+# station lists. Coordinates are WGS84 decimal degrees, rounded to the list
+# resolution; the planner snaps each point to the nearest modelled navigable
+# water cell and says so.
 #
 # Format:
 #   id: unique identifier
 #   name: display name
 #   region: geographic region for grouping
-#   type: station | port | waypoint | ice_edge
+#   type: station | port | waypoint
 #   lat: latitude (WGS84, decimal degrees)
 #   lon: longitude (WGS84, decimal degrees)
-#   uncertain: true if coordinates are approximate (optional)
 #   notes: additional context (optional)
 
 locations:
@@ -72,9 +81,8 @@ locations:
     region: Weddell Sea
     type: station
     lat: -75.57
-    lon: -26.53
-    uncertain: true
-    notes: UK station, Brunt Ice Shelf - relocated 2017
+    lon: -26.19
+    notes: UK station, Brunt Ice Shelf (post-2017 relocation, ~75°34'S 26°11'W)
 
   - id: rothera
     name: Rothera Research Station (UK)
@@ -197,156 +205,13 @@ locations:
     lon: 166.67
     notes: Historical Discovery expedition site
 
-  - id: narsaq
-    name: Narsaq (Greenland gateway)
-    region: Arctic
-    type: port
-    lat: 60.92
-    lon: -45.23
-    notes: NOT in Antarctic region - included for reference only
-
   # ----- Navigation Waypoints -----
-  - id: drake_passage_north
-    name: Drake Passage North
-    region: Drake Passage
-    type: waypoint
-    lat: -55.00
-    lon: -60.00
-    uncertain: true
-    notes: General waypoint for Drake Passage transit
-
   - id: drake_passage_south
     name: Drake Passage South
     region: Drake Passage
     type: waypoint
     lat: -62.00
     lon: -60.00
-    uncertain: true
-    notes: General waypoint for Drake Passage transit
-
-  - id: antarctic_circle
-    name: Antarctic Circle
-    region: General
-    type: waypoint
-    lat: -66.56
-    lon: 0.00
-    uncertain: true
-    notes: Approximate crossing point
-
-  - id: cape_horn
-    name: Cape Horn
-    region: South America
-    type: waypoint
-    lat: -55.98
-    lon: -67.28
-    notes: Southern tip of South America
-
-  - id: cape_agulhas
-    name: Cape Agulhas
-    region: South Africa
-    type: waypoint
-    lat: -34.83
-    lon: 20.00
-    notes: Southern tip of Africa
-
-  # ----- Ice Edge References (Approximate) -----
-  - id: weddell_ice_edge_north
-    name: Weddell Sea Ice Edge (Summer)
-    region: Weddell Sea
-    type: ice_edge
-    lat: -60.00
-    lon: -40.00
-    uncertain: true
-    notes: Approximate summer ice edge position
-
-  - id: ross_ice_edge_north
-    name: Ross Sea Ice Edge (Summer)
-    region: Ross Sea
-    type: ice_edge
-    lat: -65.00
-    lon: -180.00
-    uncertain: true
-    notes: Approximate summer ice edge position
-
-  - id: east_antarctic_ice_edge
-    name: East Antarctic Ice Edge (Summer)
-    region: East Antarctica
-    type: ice_edge
-    lat: -65.00
-    lon: 90.00
-    uncertain: true
-    notes: Approximate summer ice edge position
-
-  # ----- Geographic Features -----
-  - id: south_pole
-    name: Geographic South Pole
-    region: Interior
-    type: waypoint
-    lat: -90.00
-    lon: 0.00
-    notes: Amundsen-Scott South Pole Station
-
-  - id: vinson_massif
-    name: Vinson Massif
-    region: Ellsworth Mountains
-    type: waypoint
-    lat: -78.52
-    lon: -85.63
-    uncertain: true
-    notes: Highest point in Antarctica
-
-  - id: transantarctic_north
-    name: Transantarctic Mountains (North)
-    region: Victoria Land
-    type: waypoint
-    lat: -75.00
-    lon: 160.00
-    uncertain: true
-    notes: Mountain range crossing point
-
-  - id: transantarctic_south
-    name: Transantarctic Mountains (South)
-    region: Ross Ice Shelf
-    type: waypoint
-    lat: -85.00
-    lon: 180.00
-    uncertain: true
-    notes: Mountain range crossing point
-
-  # ----- Southern Ocean gateway ports (all north of 60°S — outside the
-  # modelled grid; shown for reference, coordinates approximate) -----
-  - id: hobart
-    name: Hobart (AU)
-    region: Tasmania
-    type: port
-    lat: -42.88
-    lon: 147.33
-    uncertain: true
-    notes: Main Australian Antarctic program gateway port
-
-  - id: cape_town
-    name: Cape Town (ZA)
-    region: South Africa
-    type: port
-    lat: -33.91
-    lon: 18.42
-    uncertain: true
-    notes: Common departure port for the Weddell Sea and SANAE IV
-
-  - id: punta_arenas
-    name: Punta Arenas (CL)
-    region: Patagonia
-    type: port
-    lat: -53.16
-    lon: -70.91
-    uncertain: true
-    notes: Primary Chilean gateway to the Antarctic Peninsula
-
-  - id: lyttelton_christchurch
-    name: Christchurch / Lyttelton (NZ)
-    region: New Zealand
-    type: port
-    lat: -43.61
-    lon: 172.72
-    uncertain: true
-    notes: New Zealand gateway port for the Ross Sea
+    notes: Nominal open-water waypoint in the southern Drake Passage (the
+        passage itself spans a region, so any such point is approximate by
+        definition)

@@ -3,7 +3,7 @@
 // is a POST to the LOCAL server on this machine and is never cached here.
 //
 // Bump VERSION when the bundle or web assets change so old caches are dropped.
-const VERSION = "ps59-v4";
+const VERSION = "ps59-v5";
 const SHELL = ["/", "/index.html", "/style.css", "/app.js", "/proj3031.js"];
 // Every bundle-backed GET the UI can issue (leads match app.js S.leads).
 // /plan is a POST — deliberately absent: planning always hits the local server.

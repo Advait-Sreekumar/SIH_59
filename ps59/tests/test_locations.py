@@ -77,6 +77,20 @@ def test_location_coordinates_valid():
         assert -180 <= loc.lon <= 180, f"{loc.id}: longitude {loc.lon} out of range"
 
 
+def test_all_locations_inside_modelled_grid():
+    """Cleanup rule: no entry may lie north of 60°S (outside the routable grid)."""
+    for loc in locations.load_locations():
+        assert loc.lat <= -60.0, f"{loc.id}: lat {loc.lat} is outside the grid"
+
+
+def test_no_location_flagged_uncertain():
+    """Cleanup rule: entries whose coordinates could not be justified were
+    removed; every remaining entry is coordinate-justified, so no `uncertain`
+    flags remain."""
+    for loc in locations.load_locations():
+        assert not loc.uncertain, f"{loc.id}: still flagged uncertain"
+
+
 def test_location_has_required_fields():
     """Test that all locations have required fields."""
     locs = locations.load_locations()
