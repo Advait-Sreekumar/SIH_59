@@ -183,8 +183,13 @@ def create_app(bundle_root: Optional[str] = None) -> FastAPI:
 
     @app.get("/locations")
     def locations_search(query: str = "", limit: int = 10):
-        """Search curated Antarctic locations."""
-        return {"locations": locations.search_locations(query, limit), "footer": FOOTER}
+        """Search curated Antarctic locations, annotated with modelled access
+        flags (in_grid / on_land / water_access) from the real grid graph."""
+        access = live_route.location_access(bundle())
+        locs = locations.search_locations(query, limit)
+        for loc in locs:
+            loc.update(access.get(loc["id"], {}))
+        return {"locations": locs, "footer": FOOTER}
 
     @app.get("/locations/{loc_id}")
     def location_detail(loc_id: str):
@@ -192,7 +197,7 @@ def create_app(bundle_root: Optional[str] = None) -> FastAPI:
         loc = locations.get_location_by_id(loc_id)
         if loc is None:
             raise HTTPException(status_code=404, detail=f"location '{loc_id}' not found")
-        return {**loc, "footer": FOOTER}
+        return {**loc, **live_route.location_access(bundle()).get(loc_id, {}), "footer": FOOTER}
 
     @app.post("/plan")
     def plan_route(req: PlanRequest):

@@ -264,7 +264,7 @@ locations:
     region: Ross Sea
     type: ice_edge
     lat: -65.00
-    lon: 180.00
+    lon: -180.00
     uncertain: true
     notes: Approximate summer ice edge position
 

@@ -254,6 +254,41 @@ def _main_component(graph: GridGraph) -> set:
     return best
 
 
+_access_cache: dict[int, dict[str, dict]] = {}
+
+
+def location_access(bundle: Bundle) -> dict[str, dict]:
+    """Static (ice-state independent) access flags per curated location id:
+    ``in_grid`` (maps to a grid cell), ``on_land`` (cell is land/ice-shelf in
+    the modelled coastline), ``water_access`` (snaps to navigable water in the
+    main connected component). Cached per-process; the bundle is immutable."""
+    key = id(bundle)
+    if key in _access_cache:
+        return _access_cache[key]
+    from ps59.api.locations import load_locations
+    grid = build_grid(bundle)
+    graph = GridGraph.build(grid, build_risk_field(bundle).static_hazard, None)
+    main = _main_component(graph)
+    out: dict[str, dict] = {}
+    for loc in load_locations():
+        j = int(round((loc.lat - grid.lat_min) / grid.step))
+        fi = (loc.lon - grid.lon_min) / grid.step
+        i = int(round(fi))
+        # lon 180 == lon -180: the wrapped column is still a grid cell
+        in_grid = (0 <= j < grid.n_lat and abs(fi - i) <= 0.5
+                   and (grid.lon_min <= loc.lon <= grid.lon_max
+                        or abs(loc.lon - 180.0) < 1e-9))
+        rec = {"in_grid": bool(in_grid)}
+        if in_grid:
+            col = i % grid.n_lon
+            rec["on_land"] = bool(graph.is_blocked(j, col))
+            snap = graph.nearest_navigable(j, col)
+            rec["water_access"] = bool(snap is not None and snap in main)
+        out[loc.id] = rec
+    _access_cache[key] = out
+    return out
+
+
 def _window(start_ll: tuple[float, float], goal_ll: tuple[float, float],
             lat_pad: float = 4.0, lon_pad: float = 8.0) -> tuple[float, float, float, float]:
     """Bounding box around start/goal with a fixed pad, to keep A* interactive on
@@ -263,6 +298,20 @@ def _window(start_ll: tuple[float, float], goal_ll: tuple[float, float],
     lon_lo = min(start_ll[1], goal_ll[1]) - lon_pad
     lon_hi = max(start_ll[1], goal_ll[1]) + lon_pad
     return (lat_lo, lat_hi, lon_lo, lon_hi)
+
+
+def _line_sic_max(rf: RiskField, a_ll: tuple, b_ll: tuple, n: int = 16) -> Optional[float]:
+    """Max modelled SIC (lead 0) sampled on the straight lat/lon line a->b.
+    Honest, labelled evidence for unroutable errors — not a route."""
+    mx = None
+    for k in range(1, n + 1):
+        f = k / (n + 1)
+        j, i = rf.cell_of(a_ll[0] + f * (b_ll[0] - a_ll[0]),
+                          a_ll[1] + f * (b_ll[1] - a_ll[1]))
+        sic = rf.sic_at(j, i, 0.0)
+        if np.isfinite(sic):
+            mx = float(sic) if mx is None else max(mx, float(sic))
+    return mx
 
 
 def plan_voyage(bundle: Bundle, start_ll: tuple[float, float], goal_ll: tuple[float, float],
@@ -374,9 +423,36 @@ def plan_voyage(bundle: Bundle, start_ll: tuple[float, float], goal_ll: tuple[fl
     if not (shortest.feasible and recommended.feasible):
         bad = shortest if not shortest.feasible else recommended
         message = f"no feasible route for vessel '{vessel_class}' ({bad.note})"
+        # Real, labelled evidence: max SIC sampled on the straight line, and a
+        # probe of the same pair under every OTHER modelled class (same graph
+        # and snapped cells, one extra A* each) so the error is actionable.
+        evidence = ""
+        mx = _line_sic_max(rf, start_ll, goal_ll)
+        if mx is not None and mx >= vessel.hard_avoid_sic:
+            evidence = (f" Modelled sea-ice concentration sampled on the straight "
+                        f"start-goal line reaches {mx:.2f} at lead 0; this class "
+                        f"refuses SIC >= {vessel.hard_avoid_sic:.2f}.")
+        alt_class = None
+        for key, prof in classes.items():
+            if prof["class"] == vessel_class:
+                continue
+            alt_v = VesselSpeed.from_class({"vessel": bundle.scenarios_doc["vessel"],
+                                            "vessel_classes": classes}, key)
+            if plan(graph, rf, alt_v, s2, g2, "shortest", 0.0,
+                    float(route_cfg["cost"]["risk_cap"])).feasible:
+                alt_class = prof["class"]
+                break
+        message += evidence + (
+            f" The same start-goal pair DOES route for '{alt_class}' — switch "
+            f"vessel class and replan." if alt_class else
+            " No modelled vessel class can route this pair in the modelled "
+            "ice state at t0.")
+        structured = {"code": "unroutable", "message": message}
+        if alt_class:
+            structured["alternative_vessel_class"] = alt_class
         return {"feasible": False,
                 "failure": message,
-                "error": {"code": "unroutable", "message": message}}
+                "error": structured}
 
     base_r = shortest.risk_exposure
     red = 100.0 * (base_r - recommended.risk_exposure) / base_r if base_r > 1e-9 else 0.0

@@ -275,6 +275,18 @@ function showAcceptSuggestions(error) {
     box.appendChild(b);
   }
 }
+function showAlternativeVessel(vesselClass) {
+  const box = $("accept-suggestions");
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = `Switch to ${vesselClass} and replan`;
+  b.addEventListener("click", () => {
+    $("vessel-select").value = vesselClass;
+    box.innerHTML = "";
+    activateVoyage();
+  });
+  box.appendChild(b);
+}
 function applyLivePlan(result) {
   window.__PS59_LAST_PLAN = result;   // test hook: last /plan response (feasible or not)
   const stat = $("scenario-status");
@@ -291,6 +303,7 @@ function applyLivePlan(result) {
     renderMetrics({ feasible: false, failure: detail });
     setVoyageValidation(detail, false);
     showAcceptSuggestions(err);
+    if (err.alternative_vessel_class) showAlternativeVessel(err.alternative_vessel_class);
     overlay(detail, "Live plan infeasible");
     draw(); return;
   }
@@ -341,7 +354,7 @@ function onMapClick(event) {
   setField(`${prefix}-lat`, p.lat); setField(`${prefix}-lon`, p.lon);
   updatePlanButton();
   const warn = validatePoint(p, label);
-  setStatus(warn ? `${warn} Planning will snap to the nearest navigable water.`
+  setVoyageValidation(warn ? `${warn} Planning will snap to the nearest navigable water.`
                  : `${label} picked on map — compute the route.`, !warn);
   hideTooltip(); draw();
 }
@@ -498,17 +511,30 @@ function renderMetrics(m) {
 function locationLabel(loc) {
   let label = loc.name;
   if (loc.uncertain) label += " · coords uncertain";
-  if (loc.lat > -60) label += " · north of 60°S (outside grid)";
+  if (loc.in_grid === false || loc.lat > -60) label += " · outside modelled grid";
+  else if (loc.water_access === false) label += " · no modelled water access";
   return label;
 }
 function applyLocation(loc) {
   const target = $("location-target").value;
-  setField(`${target}-lat`, loc.lat); setField(`${target}-lon`, loc.lon);
-  updatePlanButton();
   const label = target === "start" ? "Starting position" : "Destination";
   const parts = [`${loc.name} — ${loc.region} · ${loc.type}`];
   if (loc.uncertain) parts.push("coordinates are approximate");
-  if (loc.lat > -60) parts.push("north of 60°S — outside the modelled grid (60°S–90°S)");
+  if (loc.in_grid === false || loc.lat > -60) {
+    parts.push("outside the modelled grid (60°S–90°S) — not plannable");
+    $("location-search-note").textContent = parts.join(" · ");
+    setVoyageValidation(`"${loc.name}" is outside the modelled grid (60°S–90°S). Pick a location inside it or type grid coordinates.`, false);
+    return;
+  }
+  if (loc.water_access === false) {
+    parts.push("no reachable modelled water — not plannable");
+    $("location-search-note").textContent = parts.join(" · ");
+    setVoyageValidation(`"${loc.name}" has no reachable navigable water in the modelled coastline. Pick another location.`, false);
+    return;
+  }
+  if (loc.on_land) parts.push("on land/ice shelf in the modelled coastline — the planner will route from the nearest open water");
+  setField(`${target}-lat`, loc.lat); setField(`${target}-lon`, loc.lon);
+  updatePlanButton();
   $("location-search-note").textContent = parts.join(" · ");
   const warn = outOfGrid({ lat: loc.lat, lon: loc.lon }, label) || validatePoint({ lat: loc.lat, lon: loc.lon }, label);
   if (warn) setVoyageValidation(`${warn} Move it inside the grid to plan.`, false);

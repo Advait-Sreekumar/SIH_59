@@ -113,6 +113,52 @@ def test_offline_service_worker_badge_and_no_external_hosts(server):
     assert not external, f"external hosts contacted: {external[:5]}"
 
 
+def test_dropdown_end_to_end_pc5_blocked_then_icebreaker(server):
+    """Dropdown-selected start + destination must compute: with PC5 the July
+    ice blocks McMurdo so the UI must show the specific actionable error and a
+    switch-to-icebreaker button; clicking it must produce a drawn route."""
+    pw = pytest.importorskip("playwright.sync_api")
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
+            _boot(page, server)
+            page.wait_for_function(
+                "document.querySelectorAll('#location-list option').length > 0",
+                timeout=30_000)
+
+            def _pick(target, name):
+                page.select_option("#location-target", target)
+                page.fill("#location-search", name)
+                page.dispatch_event("#location-search", "change")
+
+            _pick("start", "Drake Passage South")
+            _pick("goal", "McMurdo Station (US)")
+            assert page.evaluate(
+                "document.getElementById('goal-lat').value") == "-77.85"
+            assert not page.evaluate(
+                "document.getElementById('plan-voyage').disabled"), \
+                "Compute button must enable after dropdown fill"
+            page.click("#plan-voyage")
+            page.wait_for_function(
+                "window.__PS59_LAST_PLAN && window.__PS59_LAST_PLAN.feasible === false"
+                " && window.__PS59_LAST_PLAN.error"
+                " && window.__PS59_LAST_PLAN.error.alternative_vessel_class",
+                timeout=120_000)
+            assert "SIC" in page.evaluate(
+                "window.__PS59_LAST_PLAN.error.message")
+            switch = page.locator("#accept-suggestions button",
+                                  has_text="Switch to")
+            assert switch.count() == 1
+            switch.click()
+            page.wait_for_function(
+                "window.__PS59_LAST_PLAN && window.__PS59_LAST_PLAN.feasible === true"
+                " && window.__PS59_LAST_PLAN.routes_geo.recommended.coordinates.length > 2",
+                timeout=120_000)
+        finally:
+            browser.close()
+
+
 def test_layout_canvas_height_and_footer_position(server):
     """Guard against the header-removal regression: canvas must be visible and
     the footer must be at the bottom of the viewport, not floating mid-screen."""
