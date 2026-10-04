@@ -192,3 +192,90 @@ def test_layout_canvas_height_and_footer_position(server):
             assert disabled, "Compute button should be disabled until coords are set"
         finally:
             browser.close()
+
+
+def test_map_zoom_click_matches_transform_at_3x(server):
+    """Zoom feature: +/− buttons zoom, the wheel zooms toward the cursor (the
+    lat/lon under a fixed canvas point must not move), drag pans, and — the
+    core honesty check — a map click at 3x zoom fills the coordinate fields
+    with exactly what the public PROJ transform + view state predict."""
+    pw = pytest.importorskip("playwright.sync_api")
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
+            _boot(page, server)
+
+            # Zoom buttons work and clamp at the 1x..8x range.
+            page.click("#zoom-in")
+            page.click("#zoom-in")
+            assert page.evaluate("window.__PS59_VIEW().zoom") == pytest.approx(2.25)
+            page.evaluate("window.__PS59_SET_ZOOM(3)")
+            assert page.evaluate("window.__PS59_VIEW().zoom") == 3
+
+            def _latlon_under(view, px, py):
+                # Independent arithmetic: canvas point -> zoom-1 world point ->
+                # projected metres -> PROJ.inverse. Written from the documented
+                # transform, not by calling app.js internals.
+                wx = view["w"] / 2 + (px - view["w"] / 2 - view["pan"]["x"]) / view["zoom"]
+                wy = view["h"] / 2 + (py - view["h"] / 2 - view["pan"]["y"]) / view["zoom"]
+                b = view["bounds"]
+                s = min(view["w"] / (b["xmax"] - b["xmin"]),
+                        view["h"] / (b["ymax"] - b["ymin"]))
+                ox = (view["w"] - s * (b["xmax"] - b["xmin"])) / 2
+                oy = (view["h"] - s * (b["ymax"] - b["ymin"])) / 2
+                return page.evaluate(
+                    "([bx, by]) => PROJ.inverse(bx, by)",
+                    [b["xmin"] + (wx - ox) / s, b["ymin"] + (view["h"] - wy - oy) / s])
+
+            # Wheel zoom toward cursor: the lat/lon under a fixed point that the
+            # cursor hovers must stay put across a zoom step.
+            box = page.locator("#map").bounding_box()
+            cx, cy = box["x"] + box["width"] * 0.62, box["y"] + box["height"] * 0.4
+            before = _latlon_under(page.evaluate("window.__PS59_VIEW()"),
+                                   box["width"] * 0.62, box["height"] * 0.4)
+            page.mouse.move(cx, cy)
+            page.mouse.wheel(0, -240)
+            page.wait_for_timeout(150)
+            after = _latlon_under(page.evaluate("window.__PS59_VIEW()"),
+                                  box["width"] * 0.62, box["height"] * 0.4)
+            assert page.evaluate("window.__PS59_VIEW().zoom") > 3
+            assert abs(before["lat"] - after["lat"]) < 0.5, "wheel zoom must anchor the cursor point"
+            assert abs(before["lon"] - after["lon"]) < 0.5
+
+            # Drag pans when zoomed.
+            pan_before = page.evaluate("window.__PS59_VIEW().pan")
+            page.mouse.move(cx, cy)
+            page.mouse.down()
+            page.mouse.move(cx + 60, cy - 30, steps=5)
+            page.mouse.up()
+            pan = page.evaluate("window.__PS59_VIEW().pan")
+            assert abs(pan["x"] - (pan_before["x"] + 60)) < 2 and \
+                   abs(pan["y"] - (pan_before["y"] - 30)) < 2, \
+                f"drag should pan the view: before={pan_before} after={pan}"
+
+            # Reset restores the fitted 1x view.
+            page.click("#zoom-reset")
+            view = page.evaluate("window.__PS59_VIEW()")
+            assert view["zoom"] == 1 and view["pan"] == {"x": 0, "y": 0}
+
+            # Core check: click at 3x zoom fills the fields with the exact
+            # lat/lon the transform predicts for that canvas point. Chromium
+            # reports mouse events with integer-rounded client coords, so the
+            # prediction must use the rounded point the handler will see.
+            page.evaluate("window.__PS59_SET_ZOOM(3)")
+            view = page.evaluate("window.__PS59_VIEW()")
+            click_x = box["x"] + round(view["w"] * 0.62)
+            click_y = box["y"] + round(view["h"] * 0.4)
+            expected = _latlon_under(view, round(click_x) - box["x"],
+                                     round(click_y) - box["y"])
+            page.click("#pick-start")
+            page.mouse.click(click_x, click_y)
+            lat = float(page.evaluate("document.getElementById('start-lat').value"))
+            lon = float(page.evaluate("document.getElementById('start-lon').value"))
+            assert abs(lat - expected["lat"]) < 0.02, \
+                f"clicked lat {lat} != transform-predicted {expected['lat']}"
+            assert abs(lon - expected["lon"]) < 0.02, \
+                f"clicked lon {lon} != transform-predicted {expected['lon']}"
+        finally:
+            browser.close()

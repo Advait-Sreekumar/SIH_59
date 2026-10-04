@@ -8,7 +8,9 @@ const S = {                    // app state
   grid: null, coastline: null, scenarios: [], weights: {}, layerNames: [],
   riskCache: {}, routes: null, bergs: [], metrics: null, prov: null,
   bounds: null, view: null, waypoints: null, pickMode: null, dragPin: null,
-  suppressClick: false, locations: [],
+  suppressClick: false, pinched: false, locations: [],
+  zoom: 1, pan: { x: 0, y: 0 }, panning: null,
+  pointers: new Map(), pinch: null,
 };
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x)) ? "—" : Number(x).toFixed(d);
@@ -65,18 +67,89 @@ function project(lat, lon) {
   const sx = v.w / (b.xmax - b.xmin), sy = v.h / (b.ymax - b.ymin);
   const s = Math.min(sx, sy);
   const ox = (v.w - s * (b.xmax - b.xmin)) / 2, oy = (v.h - s * (b.ymax - b.ymin)) / 2;
-  return { x: ox + (p.x - b.xmin) * s, y: v.h - (oy + (p.y - b.ymin) * s) };  // flip y for canvas
+  const wx = ox + (p.x - b.xmin) * s, wy = v.h - (oy + (p.y - b.ymin) * s);  // flip y for canvas
+  return { x: (wx - v.w / 2) * S.zoom + v.w / 2 + S.pan.x,
+           y: (wy - v.h / 2) * S.zoom + v.h / 2 + S.pan.y };
 }
 function unproject(px, py) {
   const v = S.view, b = S.bounds;
   const sx = v.w / (b.xmax - b.xmin), sy = v.h / (b.ymax - b.ymin);
   const s = Math.min(sx, sy);
   const ox = (v.w - s * (b.xmax - b.xmin)) / 2, oy = (v.h - s * (b.ymax - b.ymin)) / 2;
-  return PROJ.inverse(b.xmin + (px - ox) / s, b.ymin + (v.h - py - oy) / s);
+  const wx = (px - v.w / 2 - S.pan.x) / S.zoom + v.w / 2;
+  const wy = (py - v.h / 2 - S.pan.y) / S.zoom + v.h / 2;
+  return PROJ.inverse(b.xmin + (wx - ox) / s, b.ymin + (v.h - wy - oy) / s);
+}
+
+// ---- zoom / pan ---------------------------------------------------------------
+// The fitted zoom-1 view is the "world"; S.zoom scales about the view centre and
+// S.pan shifts it (screen px). Pan is clamped so the visible world rect never
+// leaves the fitted extent — at zoom 1 the pan is exactly zero.
+const ZOOM_MIN = 1, ZOOM_MAX = 8;
+function clampPan() {
+  const v = S.view, mx = (v.w / 2) * (S.zoom - 1), my = (v.h / 2) * (S.zoom - 1);
+  S.pan.x = Math.max(-mx, Math.min(mx, S.pan.x));
+  S.pan.y = Math.max(-my, Math.min(my, S.pan.y));
+}
+function zoomAbout(px, py, factor) {
+  if (!S.view || !S.bounds) return;
+  const v = S.view, z0 = S.zoom;
+  const z1 = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z0 * factor));
+  if (z1 === z0) return;
+  // Keep the map point under (px, py) fixed while the zoom changes.
+  const wx = v.w / 2 + (px - v.w / 2 - S.pan.x) / z0;
+  const wy = v.h / 2 + (py - v.h / 2 - S.pan.y) / z0;
+  S.pan.x = px - v.w / 2 - (wx - v.w / 2) * z1;
+  S.pan.y = py - v.h / 2 - (wy - v.h / 2) * z1;
+  S.zoom = z1;
+  clampPan();
+  draw();
+}
+function resetView() { S.zoom = 1; S.pan = { x: 0, y: 0 }; draw(); }
+function onMapWheel(event) {
+  event.preventDefault();
+  if (!S.view || !S.bounds) return;
+  const rect = $("map").getBoundingClientRect();
+  zoomAbout(event.clientX - rect.left, event.clientY - rect.top,
+            event.deltaY < 0 ? 1.2 : 1 / 1.2);
+}
+function onPointerDown(event) {
+  if (!S.view || !S.bounds) return;
+  const rect = $("map").getBoundingClientRect();
+  S.pointers.set(event.pointerId, { x: event.clientX - rect.left, y: event.clientY - rect.top });
+  try { $("map").setPointerCapture(event.pointerId); } catch { }
+  if (S.pointers.size === 2) {
+    S.dragPin = null; S.panning = null; S.pinched = true; hideTooltip();
+    const [p1, p2] = [...S.pointers.values()];
+    S.pinch = { zoom0: S.zoom, pan0: { ...S.pan },
+                mid0: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 },
+                dist0: Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y)) };
+  }
+}
+function onPointerMove(event) {
+  if (!S.pointers.has(event.pointerId) || !S.pinch || S.pointers.size < 2) return;
+  const rect = $("map").getBoundingClientRect();
+  S.pointers.set(event.pointerId, { x: event.clientX - rect.left, y: event.clientY - rect.top });
+  const [p1, p2] = [...S.pointers.values()];
+  const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+  const v = S.view, z0 = S.pinch.zoom0;
+  const z1 = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX,
+    z0 * Math.hypot(p2.x - p1.x, p2.y - p1.y) / S.pinch.dist0));
+  const wx = v.w / 2 + (S.pinch.mid0.x - v.w / 2 - S.pinch.pan0.x) / z0;
+  const wy = v.h / 2 + (S.pinch.mid0.y - v.h / 2 - S.pinch.pan0.y) / z0;
+  S.pan.x = mid.x - v.w / 2 - (wx - v.w / 2) * z1;
+  S.pan.y = mid.y - v.h / 2 - (wy - v.h / 2) * z1;
+  S.zoom = z1;
+  clampPan();
+  draw();
+}
+function onPointerUp(event) {
+  S.pointers.delete(event.pointerId);
+  if (S.pointers.size < 2) S.pinch = null;
 }
 
 // ---- grid layer rendering ---------------------------------------------------
-function drawGrid(ctx, arr, shape, gmeta, colorFn) {
+function drawGrid(ctx, arr, shape, gmeta, colorFn, w, h) {
   const [ny, nx] = shape, stride = gmeta.stride, step = gmeta.step;
   const lat0 = gmeta.lat_min, lon0 = gmeta.lon_min;
   for (let j = 0; j < ny; j++) {
@@ -86,6 +159,10 @@ function drawGrid(ctx, arr, shape, gmeta, colorFn) {
       const lonA = lon0 + (i * stride) * step, lonB = lonA + stride * step;
       const p0 = project(latA, lonA), p1 = project(latA, lonB),
             p2 = project(latB, lonB), p3 = project(latB, lonA);
+      // Cull cells entirely offscreen — essential at high zoom, where the
+      // visible fraction of the grid is small and pan/zoom redraw each move.
+      if (Math.max(p0.x, p1.x, p2.x, p3.x) < 0 || Math.min(p0.x, p1.x, p2.x, p3.x) > w ||
+          Math.max(p0.y, p1.y, p2.y, p3.y) < 0 || Math.min(p0.y, p1.y, p2.y, p3.y) > h) continue;
       ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
       ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.closePath();
       ctx.fillStyle = col; ctx.fill();
@@ -109,14 +186,14 @@ function draw() {
   // coastline / land first (background)
   if ($("tog-coastline").checked && S.coastline) {
     const c = S.coastline, sh = [c.n_lat_ds, c.n_lon_ds];
-    drawGrid(ctx, decodeU8(c.shelf_u8), sh, c, (v) => v ? "rgba(120,140,180,.30)" : null);
-    drawGrid(ctx, decodeU8(c.land_u8), sh, c, (v) => v ? "rgba(70,84,110,.85)" : null);
+    drawGrid(ctx, decodeU8(c.shelf_u8), sh, c, (v) => v ? "rgba(120,140,180,.30)" : null, w, h);
+    drawGrid(ctx, decodeU8(c.land_u8), sh, c, (v) => v ? "rgba(70,84,110,.85)" : null, w, h);
   }
   if (risk) {
     const sh = risk.shape, gm = { ...S.grid, stride: S.grid.stride };
-    if ($("tog-sic").checked) drawGrid(ctx, decodeU8(risk.sic_u8), sh, gm, sicColor);
-    if ($("tog-confidence").checked) drawGrid(ctx, decodeU8(risk.confidence_u8), sh, gm, confColor);
-    if ($("tog-risk").checked) drawGrid(ctx, decodeU8(risk.total_u8), sh, gm, riskColor);
+    if ($("tog-sic").checked) drawGrid(ctx, decodeU8(risk.sic_u8), sh, gm, sicColor, w, h);
+    if ($("tog-confidence").checked) drawGrid(ctx, decodeU8(risk.confidence_u8), sh, gm, confColor, w, h);
+    if ($("tog-risk").checked) drawGrid(ctx, decodeU8(risk.total_u8), sh, gm, riskColor, w, h);
   }
   if ($("tog-bergs").checked) drawBergs(ctx);
   if ($("tog-routes").checked) drawRoutes(ctx);
@@ -343,7 +420,7 @@ function setPickMode(mode) {
     ? `Click the map to set the ${mode === "start" ? "starting position" : "destination"}.` : "", S.pickMode);
 }
 function onMapClick(event) {
-  if (S.suppressClick) { S.suppressClick = false; return; }
+  if (S.suppressClick || S.pinched) { S.suppressClick = false; S.pinched = false; return; }
   if (!S.pickMode || !S.view || !S.bounds) return;
   const mode = S.pickMode;
   const rect = $("map").getBoundingClientRect();
@@ -377,13 +454,23 @@ function pinAt(px, py) {
 function onMapMouseDown(event) {
   if (!S.view || !S.bounds || S.pickMode) return;
   const rect = $("map").getBoundingClientRect();
-  const key = pinAt(event.clientX - rect.left, event.clientY - rect.top);
-  if (key) { S.dragPin = key; $("map").style.cursor = "grabbing"; }
+  const px = event.clientX - rect.left, py = event.clientY - rect.top;
+  const key = pinAt(px, py);
+  if (key) { S.dragPin = key; $("map").style.cursor = "grabbing"; return; }
+  if (S.zoom > 1) {
+    S.panning = { px, py, panX: S.pan.x, panY: S.pan.y };
+    $("map").style.cursor = "grabbing";
+  }
 }
 function onMapMouseMove(event) {
   if (!S.view || !S.bounds) return;
   const rect = $("map").getBoundingClientRect();
   const px = event.clientX - rect.left, py = event.clientY - rect.top;
+  if (S.panning) {
+    S.pan.x = S.panning.panX + (px - S.panning.px);
+    S.pan.y = S.panning.panY + (py - S.panning.py);
+    clampPan(); hideTooltip(); draw(); return;
+  }
   if (S.dragPin) {
     const p = unproject(px, py);
     setField(S.dragPin === "start" ? "start-lat" : "goal-lat", p.lat);
@@ -391,10 +478,15 @@ function onMapMouseMove(event) {
     hideTooltip(); draw(); return;
   }
   if (S.pickMode) { $("map").style.cursor = "crosshair"; hideTooltip(); return; }
-  $("map").style.cursor = pinAt(px, py) ? "grab" : "";
+  $("map").style.cursor = pinAt(px, py) || S.zoom > 1 ? "grab" : "";
   updateRouteTooltip(px, py);
 }
 function onMapMouseUp() {
+  if (S.panning) {
+    S.panning = null; S.suppressClick = true;
+    $("map").style.cursor = S.zoom > 1 ? "grab" : "";
+    return;
+  }
   if (!S.dragPin) return;
   const key = S.dragPin; S.dragPin = null; S.suppressClick = true;
   $("map").style.cursor = "";
@@ -671,7 +763,18 @@ async function init() {
     $("map").addEventListener("mouseleave", () => {
       hideTooltip();
       if (S.dragPin) { S.dragPin = null; $("map").style.cursor = ""; }
+      S.panning = null;
     });
+    $("map").addEventListener("wheel", onMapWheel, { passive: false });
+    $("map").addEventListener("pointerdown", onPointerDown);
+    $("map").addEventListener("pointermove", onPointerMove);
+    $("map").addEventListener("pointerup", onPointerUp);
+    $("map").addEventListener("pointercancel", onPointerUp);
+    $("zoom-in").addEventListener("click",
+      () => zoomAbout(S.view.w / 2, S.view.h / 2, 1.5));
+    $("zoom-out").addEventListener("click",
+      () => zoomAbout(S.view.w / 2, S.view.h / 2, 1 / 1.5));
+    $("zoom-reset").addEventListener("click", resetView);
     $("download-waypoints").addEventListener("click", downloadWaypoints);
     ["coastline", "sic", "risk", "confidence", "bergs", "routes"].forEach((k) =>
       $(`tog-${k}`).addEventListener("change", draw));
@@ -683,6 +786,12 @@ async function init() {
     requestAnimationFrame(draw);   // defer until layout is painted
     renderEmptyMetrics();
     window.__PS59_BOOTED = true;   // test hook: initial render complete
+    window.__PS59_VIEW = () => ({ zoom: S.zoom, pan: { ...S.pan },
+      w: S.view ? S.view.w : 0, h: S.view ? S.view.h : 0, bounds: S.bounds });
+    window.__PS59_SET_ZOOM = (z) => {
+      S.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Number(z) || 1));
+      clampPan(); draw();
+    };
     warmSwCache();
   } catch (e) {
     overlay(e.status === 503
