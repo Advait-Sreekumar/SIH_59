@@ -3,13 +3,15 @@
 // is a POST to the LOCAL server on this machine and is never cached here.
 //
 // Bump VERSION when the bundle or web assets change so old caches are dropped.
-const VERSION = "ps59-v6";
+const VERSION = "ps59-v7";
 const SHELL = ["/", "/index.html", "/style.css", "/app.js", "/proj3031.js"];
 // Every bundle-backed GET the UI can issue (leads match app.js S.leads).
+// Query URLs are listed explicitly: the cache is matched with the query string.
 // /plan is a POST — deliberately absent: planning always hits the local server.
+const LEAD_Q = (p) => ["0", "1", "2", "3", "5", "7"].map((L) => `${p}${L}`);
 const DATA = ["/health", "/provenance", "/scenarios", "/state/layers",
-  "/coastline", "/forecasts", "/ports", "/locations?limit=500",
-  "/risk/0", "/risk/1", "/risk/2", "/risk/3", "/risk/5", "/risk/7"];
+  "/coastline", "/ports", "/locations?limit=500",
+  ...LEAD_Q("/risk/"), ...LEAD_Q("/forecasts?lead=")];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(

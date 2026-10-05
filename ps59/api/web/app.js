@@ -11,6 +11,7 @@ const S = {                    // app state
   suppressClick: false, pinched: false, locations: [],
   zoom: 1, pan: { x: 0, y: 0 }, panning: null,
   pointers: new Map(), pinch: null,
+  playing: false, playTimer: null, t0: null,
 };
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x)) ? "—" : Number(x).toFixed(d);
@@ -682,9 +683,43 @@ async function selectScenario(id, populateVoyage = true) {
 async function setLead(idx) {
   S.leadIdx = idx; const lead = currentLead();
   $("lead-label").textContent = `+${lead} day${lead === 1 ? "" : "s"}`;
+  setLeadCaption();
   try { await loadRisk(lead); const f = await api(`/forecasts?lead=${lead}`); S.bergs = f.bergs || []; }
   catch (e) { /* keep last */ }
   draw();
+}
+
+// ---- forecast playback ------------------------------------------------------
+// The served leads are the bundle's real ones ([0,1,2,3,5,7]) — one slider step
+// per tick, so "about a day per second" where the model actually has a day.
+function setLeadCaption() {
+  const lead = currentLead();
+  $("lead-caption").textContent =
+    `Forecast navigation-risk field and iceberg positions, lead day ${lead} ` +
+    "(model forecast, not observation).";
+  const el = $("lead-date");
+  if (S.t0) {
+    const d = new Date(`${S.t0}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + lead);
+    el.hidden = false;
+    el.textContent = `${d.toISOString().slice(0, 10)} (model t0 ${S.t0} + ${lead} d)`;
+  } else { el.hidden = true; el.textContent = ""; }
+}
+function stopPlayback() {
+  if (S.playTimer) { clearInterval(S.playTimer); S.playTimer = null; }
+  if (S.playing) { S.playing = false; $("lead-play").textContent = "Play"; }
+}
+function tickPlayback() {
+  const next = (S.leadIdx + 1) % S.leads.length;
+  if (next === 0 && !$("lead-loop").checked) { stopPlayback(); return; }
+  setLead(next);
+}
+function togglePlayback() {
+  if (S.playing) { stopPlayback(); return; }
+  S.playing = true;
+  $("lead-play").textContent = "Pause";
+  tickPlayback();
+  S.playTimer = setInterval(tickPlayback, 1000);
 }
 
 // ---- init -------------------------------------------------------------------
@@ -708,9 +743,9 @@ async function init() {
   overlay("Loading…");
   updateOfflineBadge();
   try {
-    const [layers, scen, prov, coast, locs] = await Promise.all([
+    const [layers, scen, prov, coast, locs, health] = await Promise.all([
       api("/state/layers"), api("/scenarios"), api("/provenance"), api("/coastline"),
-      api("/locations?limit=500")]);
+      api("/locations?limit=500"), api("/health")]);
     S.grid = layers.grid; S.leads = layers.leads_days || S.leads;
     S.layerNames = layers.layer_names || []; S.weights = layers.weights || {};
     S.scenarios = scen.scenarios; S.prov = prov; S.coastline = coast;
@@ -733,12 +768,15 @@ async function init() {
     slider.max = String(S.leads.length - 1);
     S.leadIdx = Math.min(3, S.leads.length - 1); slider.value = String(S.leadIdx);
     $("lead-label").textContent = `+${currentLead()} days`;
+    S.t0 = (health && health.t0) || null;
+    setLeadCaption();
 
     sel.addEventListener("change", () => {
       $("load-preset").disabled = !sel.value;
       $("preset-loaded-note").hidden = true;
     });
     slider.addEventListener("input", () => setLead(Number(slider.value)));
+    $("lead-play").addEventListener("click", togglePlayback);
     $("load-preset").addEventListener("click", async () => {
       const sel = $("scenario-select");
       if (!sel.value) return;

@@ -52,6 +52,13 @@
         <h2>Forecast lead</h2>
         <input type="range" id="lead-slider" min="0" max="5" step="1" value="3" aria-label="Forecast lead" />
         <div id="lead-label" class="lead-label">+3 days</div>
+        <div id="lead-date" class="tiny muted" hidden></div>
+        <div class="playback-row">
+          <button id="lead-play" type="button">Play</button>
+          <label><input type="checkbox" id="lead-loop" /> Loop</label>
+        </div>
+        <p id="lead-caption" class="muted tiny"></p>
+        <p id="lead-planner-note" class="muted tiny">Planned routes are costed with every lead: each waypoint uses the lead closest to its ETA (t0 + lead).</p>
       </section>
 
       <section class="panel">

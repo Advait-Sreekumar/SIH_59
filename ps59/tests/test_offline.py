@@ -83,6 +83,17 @@ def test_offline_service_worker_badge_and_no_external_hosts(server):
             _boot(page, server)
             assert page.locator("#badge-offline").is_visible()
 
+            # Playback must run entirely from the SW-cached per-lead frames:
+            # risk + iceberg forecasts for every served lead are pre-warmed.
+            page.check("#lead-loop")
+            page.click("#lead-play")
+            page.wait_for_function(
+                "document.getElementById('lead-label').textContent === '+7 days'",
+                timeout=45_000)
+            page.click("#lead-play")   # pause
+            assert page.locator("#lead-play").text_content() == "Play"
+            page.uncheck("#lead-loop")
+
             # --- 2. internet cut, loopback alive: custom route computes -----
             ctx.set_offline(False)
             assert page.evaluate("navigator.onLine") is True
@@ -155,6 +166,63 @@ def test_dropdown_end_to_end_pc5_blocked_then_icebreaker(server):
                 "window.__PS59_LAST_PLAN && window.__PS59_LAST_PLAN.feasible === true"
                 " && window.__PS59_LAST_PLAN.routes_geo.recommended.coordinates.length > 2",
                 timeout=120_000)
+        finally:
+            browser.close()
+
+
+def test_playback_caption_steps_loop_and_stop(server):
+    """Task PLAY: the forecast lead panel must carry the exact honest caption,
+    the real bundle t0 date, step through the SERVED leads (~1 step/s), stop at
+    the last frame without loop, and wrap with loop on."""
+    pw = pytest.importorskip("playwright.sync_api")
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
+            _boot(page, server)
+
+            # Exact caption at the boot lead (3): verbatim required label.
+            assert page.locator("#lead-caption").text_content() == (
+                "Forecast navigation-risk field and iceberg positions, "
+                "lead day 3 (model forecast, not observation).")
+            # Real date only because the bundle carries t0 = 2020-07-01.
+            assert page.locator("#lead-date").text_content() == \
+                "2020-07-04 (model t0 2020-07-01 + 3 d)"
+
+            # Play: steps 3 -> 5 immediately, keeps stepping to 7, then stops
+            # (loop off) instead of silently wrapping.
+            page.click("#lead-play")
+            page.wait_for_function(
+                "document.getElementById('lead-label').textContent === '+5 days'",
+                timeout=10_000)
+            assert page.locator("#lead-play").text_content() == "Pause"
+            page.wait_for_function(
+                "document.getElementById('lead-play').textContent === 'Play'",
+                timeout=10_000)
+            assert page.locator("#lead-label").text_content() == "+7 days"
+            assert page.locator("#lead-caption").text_content().endswith(
+                "lead day 7 (model forecast, not observation).")
+            assert "2020-07-08" in page.locator("#lead-date").text_content()
+
+            # Loop on: playback wraps past the last served lead back to day 0.
+            page.check("#lead-loop")
+            page.click("#lead-play")
+            page.wait_for_function(
+                "document.getElementById('lead-label').textContent === '+0 days'",
+                timeout=10_000)
+            assert page.locator("#lead-play").text_content() == "Pause"
+            page.click("#lead-play")   # pause
+            page.uncheck("#lead-loop")
+
+            # The caption tracks manual slider moves too.
+            page.evaluate(
+                "document.getElementById('lead-slider').value = '0'; "
+                "document.getElementById('lead-slider').dispatchEvent("
+                "new Event('input'))")
+            page.wait_for_function(
+                "document.getElementById('lead-caption').textContent.endsWith("
+                "'lead day 0 (model forecast, not observation).')",
+                timeout=10_000)
         finally:
             browser.close()
 
