@@ -199,3 +199,58 @@ the hardened AUC. See [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
   bundle contains only lossy, derived model outputs — sources credited in the data table.
 
 
+## Deploy on Vercel
+
+The **`app` service only** (FastAPI backend + vendored front end) can be deployed to Vercel as a single serverless Python function. The `state_builder` pipeline is a build-time data tool and is **not** deployed.
+
+### What's included
+
+| File | Purpose |
+|---|---|
+| `app.py` (repo root) | Vercel entrypoint — re-exports the FastAPI `app` |
+| `vercel.json` | Routes all traffic to the function; bundles `demo_bundle/` and `config/` |
+| `requirements.txt` | Lean production deps (~40–50 MB installed; well under the 250 MB limit) |
+
+### One-time setup
+
+1. **Push the repo to GitHub** (or GitLab / Bitbucket).
+2. Go to [vercel.com](https://vercel.com) -> **Add New Project** -> import your repo.
+3. Vercel auto-detects Python. No framework preset needed — leave it blank.
+4. Under **Build & Output Settings**, confirm the root directory is `.` (the repo root).
+5. Click **Deploy**. Vercel reads `vercel.json` and `requirements.txt` automatically.
+
+### Exact git commands
+
+```bash
+git add app.py vercel.json requirements.txt
+git add ps59/api/web/sw.js ps59/tests/test_plan_vs_cached.py .gitignore README.md
+git commit -m "feat: Vercel deploy entrypoint, requirements, sw.js v9, /tmp test fix"
+git push origin main
+```
+
+Vercel picks up the push and redeploys automatically once the repo is connected.
+
+### What to click in Vercel
+
+After the first deploy:
+- **Domains** tab: copy your `.vercel.app` URL and test it.
+- **Functions** tab: confirm `app.py` appears as a function with maxDuration 60.
+- Open `https://<your-url>/health` — you should see status `ok`.
+
+### Known limits
+
+| Limit | Detail |
+|---|---|
+| **Cold starts** | First request after inactivity takes 3–8 s. Subsequent requests are fast. |
+| **No persistent state** | Each invocation is stateless; in-process caches warm only for one container lifetime. |
+| **Function timeout** | Set to 60 s in vercel.json. `/plan` typically completes in < 2 s. |
+| **No disk writes** | The function runs read-only. Tests now write reports to `/tmp`. |
+| **Service worker scope** | `sw.js` is served at `/sw.js`, covering the whole origin. |
+
+### Local dev (unchanged)
+
+```bash
+python -m ps59.demo --offline --no-open   # http://127.0.0.1:8059/
+uvicorn app:app --reload
+```
+

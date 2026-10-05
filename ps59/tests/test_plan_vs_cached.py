@@ -154,10 +154,11 @@ def test_plan_reproduces_cached_scenarios(client):
         if "geometry" in diffs:
             print(f"  Geometry: start_diff={diffs['geometry']['start_diff_km']:.1f}km, end_diff={diffs['geometry']['end_diff_km']:.1f}km")
 
-    # Write full report to file for inspection
-    import json
-    with open("test_plan_vs_cached_report.json", "w") as f:
-        json.dump(all_differences, f, indent=2)
+    # Write full report to /tmp so the test never touches the repo directory
+    import json, tempfile, pathlib
+    _report = pathlib.Path(tempfile.gettempdir()) / "test_plan_vs_cached_report.json"
+    _report.write_text(json.dumps(all_differences, indent=2), encoding="utf-8")
+    print(f"\nReport written to {_report}")
 
     # Assert that all scenarios are feasible and match
     assert all(d["feasible_match"] for d in all_differences), "Some scenarios have feasibility mismatch"

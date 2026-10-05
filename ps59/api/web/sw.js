@@ -3,7 +3,7 @@
 // is a POST to the LOCAL server on this machine and is never cached here.
 //
 // Bump VERSION when the bundle or web assets change so old caches are dropped.
-const VERSION = "ps59-v8";
+const VERSION = "ps59-v9";  // bumped: Vercel deploy + sw.js cache-guard fix
 const SHELL = ["/", "/index.html", "/style.css", "/app.js", "/proj3031.js"];
 // Every bundle-backed GET the UI can issue (leads match app.js S.leads).
 // Query URLs are listed explicitly: the cache is matched with the query string.
@@ -70,12 +70,18 @@ self.addEventListener("fetch", (e) => {
       // Cache-first for data / bundle endpoints (large blobs, rarely change).
       const hit = await caches.match(req);
       if (hit) return hit;
-      const resp = await fetch(req);
-      if (resp.ok) {
-        const cache = await caches.open(VERSION);
-        cache.put(req, resp.clone());                     // populate for offline use
+      try {
+        const resp = await fetch(req);
+        // Only cache genuine successes — never store 4xx/5xx or network errors.
+        if (resp.ok) {
+          const cache = await caches.open(VERSION);
+          cache.put(req, resp.clone());                   // populate for offline use
+        }
+        return resp;
+      } catch (err) {
+        // Network failure and no cached copy: re-throw so the app can handle it.
+        throw err;
       }
-      return resp;
     }
   })());
 });

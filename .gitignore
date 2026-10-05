@@ -58,3 +58,6 @@ node_modules/
 PS59_SIH_Idea_Presentation.pptx
 build_ppt.js
 slide5_text.txt
+
+# Vercel CLI cache (never commit)
+.vercel/

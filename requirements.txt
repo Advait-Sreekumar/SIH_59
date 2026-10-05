@@ -1,0 +1,23 @@
+# PS59 production dependencies — runtime app only (ps59/api + ps59/route + ps59/geo).
+# Excludes: pytest, playwright, state_builder deps (xarray, netCDF4, scipy,
+#   rasterio, rioxarray, scikit-learn, matplotlib, pandas) — none are imported
+#   at request time.  The demo bundle is pre-built JSON; no data-science stack
+#   is needed to serve it.
+#
+# Estimated sizes (compressed wheel):
+#   fastapi     ~0.1 MB     uvicorn[standard] ~0.8 MB
+#   pydantic    ~3.5 MB     pydantic-core     ~1.5 MB
+#   pyyaml      ~0.3 MB
+#   numpy       ~15 MB
+#   pyproj      ~5 MB       (PROJ bundled; needed by ps59/geo.py for WGS84 geodesics)
+#   httptools   ~0.3 MB     (pulled by uvicorn[standard])
+#   uvloop      n/a on Win  (optional; Vercel runs Linux)
+# ─────────────────────────────────────────────────────────
+# Total installed: ~40–50 MB, well under Vercel's 250 MB limit.
+
+fastapi==0.115.4
+uvicorn[standard]==0.32.0
+pydantic==2.11.10
+pyyaml==6.0.3
+numpy==2.4.6
+pyproj==3.7.2
