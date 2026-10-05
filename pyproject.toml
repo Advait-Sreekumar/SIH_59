@@ -10,21 +10,15 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 
-# Pinned to versions verified working on the build machine (Python 3.11).
-# Pinned to versions verified present & working on the build machine (Python 3.11).
+# Lean runtime dependencies for production app deployment.
+# Heavy build-time data pipeline packages (state_builder) are in optional-dependencies below.
 dependencies = [
-    "numpy==2.4.6",
-    "pandas==2.3.3",
-    "xarray==2026.7.0",
-    "netCDF4==1.7.4",
-    "scipy==1.17.1",
-    "pyproj==3.7.2",
-    "rioxarray==0.19.0",
-    "rasterio==1.4.4",
-    "pyyaml==6.0.3",
+    "fastapi==0.115.4",
+    "uvicorn==0.32.0",
     "pydantic==2.11.10",
-    "scikit-learn==1.8.0",
-    "matplotlib==3.10.8",
+    "pyyaml==6.0.3",
+    "numpy==2.4.6",
+    "pyproj==3.7.2",
 ]
 
 [project.optional-dependencies]
@@ -33,9 +27,15 @@ dev = [
     "pytest-cov",
     "playwright==1.63.0",  # browser tests (test_offline.py); needs `playwright install chromium`
 ]
-dashboard = [
-    "fastapi==0.115.4",
-    "uvicorn==0.32.0",
+state_builder = [
+    "pandas==2.3.3",
+    "xarray==2026.7.0",
+    "netCDF4==1.7.4",
+    "scipy==1.17.1",
+    "rioxarray==0.19.0",
+    "rasterio==1.4.4",
+    "scikit-learn==1.8.0",
+    "matplotlib==3.10.8",
 ]
 
 [tool.setuptools.packages.find]

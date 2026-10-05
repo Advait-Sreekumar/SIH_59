@@ -1,0 +1,37 @@
+# Vercel deployment ignore file — excludes non-runtime files from the function bundle
+
+# Build-time data pipeline & offline tools (never deployed)
+Code/
+data/
+artifacts/
+examples/
+outputs/
+reports/
+docs/
+scripts/
+
+# Dev & test tools
+conftest.py
+benchmark_plan_results.json
+test_plan_vs_cached_report.json
+
+# Build and presentation artifacts
+*.pptx
+*.docx
+*.png
+*.txt
+build_ppt.js
+Makefile
+node_modules/
+package.json
+package-lock.json
+ps59.egg-info/
+.gemini/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.coverage
