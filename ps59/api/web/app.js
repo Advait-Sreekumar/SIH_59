@@ -739,6 +739,107 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("controllerchange", warmSwCache);
 }
 
+// ---- landing gate ------------------------------------------------------------
+// Full-viewport gate shown until the user acts (no auto-advance). The backdrop
+// is the REAL Antarctic coastline from the bundle, rendered once to an
+// offscreen canvas and rotated about the pole — an exact operation in this
+// azimuthal projection (rotation about the pole = a longitude shift). Start
+// fades into the app; Skip enters instantly. prefers-reduced-motion freezes
+// the rotation and disables the fade.
+const LANDING_SPEED = (2 * Math.PI) / 90;      // rad/s — one revolution per 90 s
+const landing = {
+  reduced: window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches,
+  dismissed: false, globe: null, t0: performance.now(), rot: 0, raf: 0,
+};
+
+function buildLandingGlobe(c) {
+  const p60 = PROJ.forward(-60, 0);
+  const r60 = Math.hypot(p60.x, p60.y);       // projected radius of the -60° grid edge
+  const R = 700;                              // offscreen half-size, px
+  const s = R / r60;                          // px per projected metre
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 2 * R + 2;
+  const ctx = cv.getContext("2d");
+  ctx.translate(R + 1, R + 1);                // pole at centre, canvas y grows down
+  const [ny, nx] = [c.n_lat_ds, c.n_lon_ds];
+  const drawMask = (mask, fill) => {
+    ctx.fillStyle = fill; ctx.beginPath();
+    for (let j = 0; j < ny; j++) {
+      const latA = c.lat_min + (j * c.stride) * c.step;
+      const latB = latA + c.stride * c.step;
+      for (let i = 0; i < nx; i++) {
+        if (!mask[j * nx + i]) continue;
+        const lonA = c.lon_min + (i * c.stride) * c.step;
+        const lonB = lonA + c.stride * c.step;
+        const a = PROJ.forward(latA, lonA), b = PROJ.forward(latA, lonB),
+              d = PROJ.forward(latB, lonB), e = PROJ.forward(latB, lonA);
+        ctx.moveTo(a.x * s, -a.y * s); ctx.lineTo(b.x * s, -b.y * s);
+        ctx.lineTo(d.x * s, -d.y * s); ctx.lineTo(e.x * s, -e.y * s);
+        ctx.closePath();
+      }
+    }
+    ctx.fill();
+  };
+  drawMask(decodeU8(c.shelf_u8), "rgba(110,140,190,.16)");
+  drawMask(decodeU8(c.land_u8), "rgba(168,194,235,.30)");
+  return { cv, r60 };
+}
+
+function drawLandingFrame(now) {
+  const cv = $("landing-canvas");
+  if (!cv) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.24;
+  // The model grid's northern edge (the -60° ring) as a faint boundary circle.
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI);
+  ctx.strokeStyle = "rgba(79,209,197,.28)"; ctx.lineWidth = 1; ctx.stroke();
+  if (!landing.globe) return;
+  landing.rot = landing.reduced ? 0 : ((now - landing.t0) / 1000) * LANDING_SPEED;
+  ctx.save();
+  ctx.translate(cx, cy); ctx.rotate(landing.rot);
+  ctx.drawImage(landing.globe.cv, -R, -R, 2 * R, 2 * R);
+  ctx.restore();
+}
+
+function landingFrame(now) {
+  drawLandingFrame(now);
+  if (!landing.dismissed && !landing.reduced)
+    landing.raf = requestAnimationFrame(landingFrame);
+}
+
+function enterApp(fade) {
+  if (landing.dismissed) return;
+  landing.dismissed = true;
+  cancelAnimationFrame(landing.raf);
+  const el = $("landing");
+  const remove = () => { if (el.parentNode) el.remove(); };
+  if (!fade || landing.reduced) { remove(); return; }
+  el.classList.add("landing-out");
+  setTimeout(remove, 650);
+}
+
+function startLanding() {
+  window.__PS59_LANDING_ROT = () => landing.rot;   // test hook
+  $("landing-start").addEventListener("click", () => enterApp(true));
+  $("landing-skip").addEventListener("click", (e) => { e.preventDefault(); enterApp(false); });
+  landingFrame(performance.now());
+  // Same-origin (SW-cached offline); on failure the ring-only backdrop remains.
+  api("/coastline").then((c) => {
+    landing.globe = buildLandingGlobe(c);
+    // The animated loop picks the globe up on its next tick; reduced motion
+    // stopped the loop after one frame, so redraw that single frame here.
+    if (landing.reduced && !landing.dismissed)
+      drawLandingFrame(performance.now());
+  }).catch(() => {});
+}
+
 async function init() {
   overlay("Loading…");
   updateOfflineBadge();
@@ -837,4 +938,4 @@ async function init() {
       : `Startup failed: ${e.message}`, "Cannot load demo");
   }
 }
-window.addEventListener("DOMContentLoaded", init);
+window.addEventListener("DOMContentLoaded", () => { startLanding(); init(); });

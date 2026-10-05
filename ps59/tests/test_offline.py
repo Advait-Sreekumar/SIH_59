@@ -57,6 +57,9 @@ def server():
 
 def _boot(page, base):
     page.goto(base + "/", wait_until="load")
+    # The landing gate blocks the app until the user acts — dismiss it.
+    if page.locator("#landing").count():
+        page.click("#landing-start")
     page.wait_for_function("window.__PS59_BOOTED === true", timeout=60_000)
 
 
@@ -223,6 +226,66 @@ def test_playback_caption_steps_loop_and_stop(server):
                 "document.getElementById('lead-caption').textContent.endsWith("
                 "'lead day 0 (model forecast, not observation).')",
                 timeout=10_000)
+        finally:
+            browser.close()
+
+
+def test_landing_gate_start_skip_and_reduced_motion(server):
+    """Task LANDING: a first-run gate with the app's own visual language. The
+    gate never auto-advances, the honesty footer stays visible on it, Start
+    fades into the booted app, Skip enters instantly, and
+    prefers-reduced-motion freezes the backdrop rotation."""
+    pw = pytest.importorskip("playwright.sync_api")
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
+            page.goto(server + "/", wait_until="load")
+
+            # Gate is up before the app; the honesty footer sits above it.
+            assert page.locator("#landing").is_visible()
+            assert page.locator("#landing-start").is_visible()
+            assert page.locator("#landing-skip").is_visible()
+            assert "PS59 Antarctic Navigation Decision Support" in \
+                page.locator("#landing-content h1").text_content()
+            assert page.locator("#footer").is_visible()
+            assert page.locator("#footer-text").is_visible()
+
+            # The real-coastline backdrop is rotating (angle strictly advances).
+            page.wait_for_function("window.__PS59_LANDING_ROT() > 0",
+                                   timeout=15_000)
+            rot = page.evaluate("window.__PS59_LANDING_ROT()")
+            page.wait_for_function(f"window.__PS59_LANDING_ROT() > {rot}",
+                                   timeout=15_000)
+
+            # Start: gate leaves the DOM, app boots behind it.
+            page.click("#landing-start")
+            page.wait_for_function("window.__PS59_BOOTED === true",
+                                   timeout=60_000)
+            page.wait_for_function("!document.getElementById('landing')",
+                                   timeout=5_000)
+
+            # Reload -> gate again; Skip enters instantly (no fade wait).
+            page.reload(wait_until="load")
+            assert page.locator("#landing").is_visible()
+            page.click("#landing-skip")
+            page.wait_for_function("!document.getElementById('landing')",
+                                   timeout=2_000)
+            assert page.locator("#footer").is_visible()
+
+            # prefers-reduced-motion: backdrop frozen (rotation stays 0),
+            # Start still enters the app.
+            ctx2 = browser.new_context(reduced_motion="reduce")
+            page2 = ctx2.new_page()
+            page2.goto(server + "/", wait_until="load")
+            page2.wait_for_function("window.__PS59_LANDING_ROT() !== undefined",
+                                    timeout=15_000)
+            page2.wait_for_timeout(800)
+            assert page2.evaluate("window.__PS59_LANDING_ROT()") == 0
+            page2.click("#landing-start")
+            page2.wait_for_function("window.__PS59_BOOTED === true",
+                                    timeout=60_000)
+            ctx2.close()
         finally:
             browser.close()
 
